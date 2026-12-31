@@ -202,6 +202,6 @@ const Modele = (() => {
     const y = t.plafond - 150, [x, z] = position(t, y); let n = 0; const Q = { x, z, alt: y };
     for (const u of res.th) { if (u === t || Math.hypot(u.x - t.x, u.z - t.z) < 1500) continue; const d = atteindre(res, T, Q, u); if (d.dist < 10000 && (d.etat === 'ok' || d.etat === 'juste') && Math.abs(((d.cap - route + 540) % 360) - 180) < 60) n++; } return n;
   }
-  return { atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, moisDec };
+  return { atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
 })();
 if (typeof module !== 'undefined') module.exports = Modele;

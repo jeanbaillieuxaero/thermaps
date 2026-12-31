@@ -29,20 +29,32 @@ const bouffee = (() => { const c = document.createElement('canvas'); c.width = c
 const rond = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
 let sommets = [];
 function trouverSommets() { // points dominants à 1,5 km à la ronde, avec leur altitude
-  const { n, cell, h } = T, r = 20, L = []; for (let k = 4; k < n - 4; k++) for (let i = 4; i < n - 4; i++) { const p = k * n + i, v = h[p]; if (v < h[p - 1] || v < h[p + 1] || v < h[p - n] || v < h[p + n]) continue; let ok = 1, bas = v; for (let b = -r; b <= r && ok; b += 2) for (let a = -r; a <= r; a += 2) { const x = i + a, z = k + b; if (x < 0 || z < 0 || x >= n || z >= n) continue; const u = h[z * n + x]; if (u > v) { ok = 0; break; } bas = Math.min(bas, u); } if (ok && v - bas > 250) L.push({ x: (i - n / 2 + .5) * cell, z: (k - n / 2 + .5) * cell, y: v }); }
-  sommets = L;
+  const { n, cell, hm: h } = T, r = 20, L = []; for (let k = 4; k < n - 4; k++) for (let i = 4; i < n - 4; i++) { const p = k * n + i, v = h[p]; if (v < h[p - 1] || v < h[p + 1] || v < h[p - n] || v < h[p + n]) continue; let ok = 1, bas = v; for (let b = -r; b <= r && ok; b += 2) for (let a = -r; a <= r; a += 2) { const x = i + a, z = k + b; if (x < 0 || z < 0 || x >= n || z >= n) continue; const u = h[z * n + x]; if (u > v) { ok = 0; break; } bas = Math.min(bas, u); } if (ok && v - bas > 250) L.push({ x: (i - n / 2 + .5) * cell, z: (k - n / 2 + .5) * cell, y: v }); }
+  // Un sommet connu porte son nom ; sinon, seulement son altitude
+  const N = T.noms.s.map(a => { const [x, z] = versXZ(a[0], a[1], T); return { x, z, y: a[3], nom: a[2], iso: a[4] }; }).filter(a => Math.abs(a.x) < 11800 && Math.abs(a.z) < 11800);
+  sommets = L.filter(q => !N.some(a => Math.hypot(a.x - q.x, a.z - q.z) < 450)).map(q => ({ ...q, iso: 2 })).concat(N); for (const q of sommets) q.h = Math.max(q.y, T.alt(q.x, q.z));
 }
 function poserRelief() {
   trouverSommets();
   for (const o of [sol, socle]) if (o) { sc.remove(o); o.geometry.dispose(); }
-  const { n, cell, h } = T, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = new Uint32Array((n - 1) * (n - 1) * 6);
-  for (let k = 0, p = 0; k < n; k++) for (let i = 0; i < n; i++, p++) { pos[p * 3] = (i - n / 2 + .5) * cell / K; pos[p * 3 + 1] = h[p] / K; pos[p * 3 + 2] = (k - n / 2 + .5) * cell / K; uv[p * 2] = i / n; uv[p * 2 + 1] = k / n; }
+  const { n, cell, hm: h } = T, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = new Uint32Array((n - 1) * (n - 1) * 6);
+  for (let k = 0, p = 0; k < n; k++) for (let i = 0; i < n; i++, p++) { pos[p * 3] = (i - n / 2 + .5) * cell / K; pos[p * 3 + 1] = h[p] / K; pos[p * 3 + 2] = (k - n / 2 + .5) * cell / K; uv[p * 2] = (i + .5) / n; uv[p * 2 + 1] = (k + .5) / n; }
   let q = 0; for (let k = 0; k < n - 1; k++) for (let i = 0; i < n - 1; i++) { const p = k * n + i; idx.set([p, p + n, p + 1, p + 1, p + n, p + n + 1], q); q += 6; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * n * 3), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
-  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, map: grain });
-  mat.onBeforeCompile = m => { m.uniforms.vol = matCol.uniforms.vol; m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nvarying float haut;varying float loin;').replace('#include <project_vertex>', '#include <project_vertex>\nhaut=position.y;loin=-mvPosition.z;');
-    m.fragmentShader = m.fragmentShader.replace('#include <common>', '#include <common>\nvarying float haut;varying float loin;uniform float vol;\nfloat courbe(float pas,float l){float x=haut/pas,d=fwidth(x);return (1.-smoothstep(l*.5,l*.5+1.,abs(fract(x-.5)-.5)/max(d,1e-5)))*(1.-smoothstep(.12,.4,d));}')
-      .replace('#include <map_fragment>', '#include <map_fragment>\nif(vol>.5){float k=max(courbe(1.,.6)*.28*(1.-smoothstep(30.,60.,loin)),courbe(5.,1.4)*.5*(1.-smoothstep(70.,130.,loin)));diffuseColor.rgb*=1.-k;}'); };
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('jour', new THREE.BufferAttribute(new Uint8Array(n * n), 1, true)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const N = 2 * n, tex = (d, m) => { const t = new THREE.DataTexture(d, N, N); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(8, rd.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; };
+  for (const t of [U.teinte.value, U.forme.value]) if (t) t.dispose(); U.teinte.value = tex(new Uint8Array(N * N * 4)); U.forme.value = tex(formes()); cleTeinte = '';
+  const mat = new THREE.MeshBasicMaterial();
+  mat.onBeforeCompile = m => { Object.assign(m.uniforms, U, { vol: matCol.uniforms.vol }); m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nattribute float jour;varying float haut;varying float loin;varying float lum;varying vec2 vu;').replace('#include <project_vertex>', '#include <project_vertex>\nhaut=position.y;loin=-mvPosition.z;lum=jour;vu=uv;');
+    m.fragmentShader = m.fragmentShader.replace('#include <common>', `#include <common>
+varying float haut;varying float loin;varying float lum;varying vec2 vu;uniform float vol,clair;uniform vec3 astre,chaud;uniform sampler2D teinte,forme,grain;
+float courbe(float pas,float l){float x=haut/pas,d=fwidth(x);return (1.-smoothstep(l*.5,l*.5+1.,abs(fract(x-.5)-.5)/max(d,1e-5)))*(1.-smoothstep(.12,.4,d));}`)
+      // La forme fine (pentes, crêtes et creux) est dans une texture à 37,5 m : l'éclairage est calculé pixel par pixel. Un éclairage fixe de nord-ouest complète le soleil pour que crêtes et vallons se lisent même à midi ou à l'ombre
+      .replace('#include <map_fragment>', `vec4 f=texture2D(forme,vu);vec2 p=(f.xy*255.-128.)/42.;float g=sqrt(1.+dot(p,p));
+float dir=max(0.,(-p.x*astre.x+astre.y-p.y*astre.z)/g)*lum*step(0.,astre.y),rel=(p.x*.75+p.y*.55)/g,fin=(f.z*255.-128.)/127.,gros=(f.w*255.-128.)/127.;
+float amb=.40+.16/g+.12*(1.-clair)+fin*mix(.34,.32,vol)+gros*mix(.32,.24,vol)+rel*mix(.62,.55,vol);
+vec3 k=clamp(texture2D(teinte,vu).rgb*(vec3(.86,.95,1.1)*max(.16,amb)+chaud*dir*clair*mix(.68,.62,vol))*1.14,0.,1.);
+diffuseColor.rgb=k*k*mix(1.,texture2D(grain,vu*24.).r,.25);
+float c=vol>.5?max(courbe(1.,.6)*.28*(1.-smoothstep(30.,60.,loin)),courbe(5.,1.4)*.5*(1.-smoothstep(70.,130.,loin))):max(courbe(1.,.5)*.2*(1.-smoothstep(120.,200.,loin)),courbe(5.,1.)*.3);diffuseColor.rgb*=1.-c;`); };
   sol = new THREE.Mesh(g, mat); sc.add(sol);
   const b = [], fond = (T.min - 250) / K, bord = []; for (let i = 0; i < n; i++) bord.push(i); for (let k = 1; k < n; k++) bord.push(k * n + n - 1); for (let i = n - 2; i >= 0; i--) bord.push((n - 1) * n + i); for (let k = n - 2; k >= 0; k--) bord.push(k * n);
   for (let a = 0; a < bord.length - 1; a++) { const A = bord[a] * 3, B = bord[a + 1] * 3, u = [pos[A], pos[A + 1], pos[A + 2]], v = [pos[B], pos[B + 1], pos[B + 2]], u0 = [u[0], fond, u[2]], v0 = [v[0], fond, v[2]]; b.push(...u, ...v, ...u0, ...v, ...v0, ...u0); }
@@ -53,26 +65,37 @@ const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[
 const TEINTE = { // [hiver, printemps, été, automne]
   10: [[.30, .33, .26], [.25, .40, .20], [.17, .34, .17], [.46, .36, .16]], 30: [[.62, .57, .40], [.45, .56, .31], [.54, .57, .36], [.62, .53, .33]],
   60: [[.60, .58, .55], [.60, .58, .55], [.63, .60, .56], [.60, .57, .53]], 50: [[.70, .62, .58], [.72, .63, .58], [.74, .64, .58], [.72, .62, .56]], 80: [[.22, .38, .50], [.20, .45, .56], [.16, .47, .60], [.20, .42, .54]] };
+const U = { teinte: { value: null }, forme: { value: null }, grain: { value: grain }, astre: { value: new THREE.Vector3() }, chaud: { value: new THREE.Vector3() }, clair: { value: 1 } }; let cleTeinte = '';
+// Pentes, relief fin (crêtes claires, ravins sombres) et relief large, à 37,5 m
+function formes() {
+  const N = 2 * T.n, H = T.hf, o = new Uint8Array(N * N * 4), c = T.cell, a = Modele.flou(Float32Array.from(H), N, 2, 1), b = Modele.flou(Float32Array.from(H), N, 12, 1), t = T.pentes = new Float32Array(N * N);
+  for (let k = 0, p = 0; k < N; k++) for (let i = 0; i < N; i++, p++) { const x = (H[i < N - 1 ? p + 1 : p] - H[i ? p - 1 : p]) / c, z = (H[k < N - 1 ? p + N : p] - H[k ? p - N : p]) / c, q = p * 4; t[p] = Math.hypot(x, z);
+    o[q] = clamp(128 + x * 42, 0, 255); o[q + 1] = clamp(128 + z * 42, 0, 255); o[q + 2] = 128 + 127 * Math.tanh((H[p] - a[p]) / 14); o[q + 3] = 128 + 127 * Math.tanh((H[p] - b[p]) / 110); }
+  return o;
+}
+// Couleur du sol sans éclairage ; refaite seulement si le mois, la neige ou la vue changent
+function peindre(pal, vol) {
+  const N = 2 * T.n, H = T.hf, lc = T.lf, D = U.teinte.value.image.data, A = [.40, .56, .36], B = [.68, .71, .54], C = [.80, .78, .76], roc = [.60, .57, .54], e0 = T.max - T.min, tab = []; for (const k in pal) tab[k] = pal[k];
+  for (let k = 0, p = 0; k < N; k++) for (let i = 0; i < N; i++, p++) {
+    const l = lc[p], q = p * 4; let t = tab[l] || tab[30], r = t[0], g = t[1], b = t[2];
+    if (l !== 80) {
+      const y = H[p], pe = T.pentes[p], x = clamp((y - T.min) / e0 * 1.15, 0, 1), f = vol ? .5 : .3 * clamp(e0 / 900, 0, 1), u = x < .5 ? A : B, v = x < .5 ? B : C, m = x < .5 ? x * 2 : x * 2 - 1;
+      r += (u[0] + (v[0] - u[0]) * m - r) * f; g += (u[1] + (v[1] - u[1]) * m - g) * f; b += (u[2] + (v[2] - u[2]) * m - b) * f;
+      const ro = clamp((pe - .75) / .6, 0, 1) * (l === 10 ? .3 : l === 50 ? 0 : .85); r += (roc[0] - r) * ro; g += (roc[1] - g) * ro; b += (roc[2] - b) * ro; // parois
+      const gz = k && k < N - 1 ? (H[p + N] - H[p - N]) / T.cell : 0, e = clamp((y - res.neige - 250 * clamp(-gz * 1.5, -1, 1)) / 160, 0, 1) * (pe > 1.25 ? .5 : 1) * (l === 10 ? .6 : 1);
+      if (e) { const n0 = l === 10 ? .62 : .95, n1 = l === 10 ? .68 : .97, n2 = l === 10 ? .70 : 1; r += (n0 - r) * e; g += (n1 - g) * e; b += (n2 - b) * e; }
+    }
+    D[q] = r * 255; D[q + 1] = g * 255; D[q + 2] = b * 255; D[q + 3] = 255;
+  }
+  U.teinte.value.needsUpdate = true;
+}
 function teinter() {
-  const c = sol.geometry.attributes.color.array, { n, h, lc, gx, gz } = T, s = res.soleil, m = ((res.mois + 12 + 1) % 12) / 3, a = Math.floor(m) % 4, f = clamp((m - Math.floor(m)) * 1.6 - .3, 0, 1);
+  const { n } = T, s = res.soleil, m = ((res.mois + 12 + 1) % 12) / 3, a = Math.floor(m) % 4, f = clamp((m - Math.floor(m)) * 1.6 - .3, 0, 1);
   const pal = {}; for (const k in TEINTE) pal[k] = mix(TEINTE[k][a], TEINTE[k][(a + 1) % 4], f); pal[20] = mix(pal[10], pal[30], .5); pal[40] = pal[30]; pal[90] = pal[30]; pal[100] = mix(pal[60], pal[30], .4); pal[70] = [.93, .96, 1];
   const jour = clamp(s.el / .25, 0, 1), chaud = mix([1.0, .72, .5], [1.0, .98, .93], jour), vu = clamp(.35 + res.kt, .35, 1);
-  const vol = S.mode === 'vol', base = new Float32Array(n * n * 3);
-  for (let p = 0; p < n * n; p++) {
-    const g = Math.hypot(1, gx[p], gz[p]), sud = clamp(-gz[p] * 1.5, -1, 1);
-    let t = pal[lc[p]] || pal[30]; const e = clamp((h[p] - res.neige - 250 * sud) / 160, 0, 1) * (g > 1.6 ? .5 : 1);
-    if (vol && lc[p] !== 80) { const q = clamp((h[p] - T.min) / (T.max - T.min) * 1.15, 0, 1), A = [.40, .56, .38], B = [.66, .70, .56], C = [.80, .79, .77]; t = mix(t, q < .5 ? mix(A, B, q * 2) : mix(B, C, q * 2 - 1), .68); } // en vol : fond de vallée vert, versants clairs, hauteurs grises
-    if (e && lc[p] !== 80) t = mix(t, lc[p] === 10 ? [.62, .68, .70] : [.95, .97, 1], e * (lc[p] === 10 ? .6 : 1));
-    base.set(t, p * 3);
-  }
-  const L = (p, q) => { if (!vol) return base[p * 3 + q]; const i = p % n, k = (p / n) | 0; if (!i || !k || i === n - 1 || k === n - 1) return base[p * 3 + q]; let v = 0; for (const d of [-n - 1, -n, -n + 1, -1, 0, 1, n - 1, n, n + 1]) v += base[(p + d) * 3 + q]; return v / 9; };
-  // en vol, un éclairage de face-côté fixe complète le soleil pour que crêtes et vallons se lisent même à midi ou à l'ombre
-  for (let p = 0; p < n * n; p++) {
-    const g = Math.hypot(1, gx[p], gz[p]), i = Math.max(0, (-gx[p] * s.x + s.y - gz[p] * s.z) / g) * (res.ombre[p] ? 1 : 0), rel = vol ? (gx[p] * .75 + gz[p] * .55) / g : 0;
-    const amb = .42 + .16 * (1 / g) + .12 * (1 - vu) + T.cv[p] / (vol ? 260 : 500) + rel * .5, d = i * (vol ? .62 : .78) * vu * (s.el > 0 ? 1 : 0);
-    for (let q = 0; q < 3; q++) c[p * 3 + q] = Math.pow(clamp(L(p, q) * ([.86, .95, 1.1][q] * Math.max(.18, amb) + chaud[q] * d) * 1.12, 0, 1), 2.0);
-  }
-  sol.geometry.attributes.color.needsUpdate = true;
+  U.astre.value.set(s.x, s.el > 0 ? s.y : -1, s.z); U.chaud.value.set(...chaud); U.clair.value = vu;
+  const j = sol.geometry.attributes.jour; for (let p = 0; p < n * n; p++) j.array[p] = res.ombre[p] ? 255 : 0; j.needsUpdate = true;
+  const vol = S.mode === 'vol', cle = [vol, res.mois.toFixed(2), Math.round(res.neige)].join(); if (cle !== cleTeinte) { cleTeinte = cle; peindre(pal, vol); }
   const gris = clamp(1 - res.kt * 1.3, 0, 1); ciel.setRGB(...mix(mix([.93, .74, .60], [.56, .77, .92], jour), [.72, .77, .81], gris)); ciel.convertSRGBToLinear(); sc.fog.color.copy(ciel);
 }
 
@@ -169,20 +192,20 @@ const heberge = window.top === window, web = !natif && heberge && isSecureContex
 const info = t => { $('info').textContent = t; $('info').hidden = !t; };
 
 /* ---------- interface ---------- */
-let CENTRES = {}, KK7 = [], CLIMAT = {}, GRILLE = {}, IX = null, MA = null, chargement = false; const tuiles = new Map();
+let CENTRES = {}, NOMS = null, KK7 = [], CLIMAT = {}, GRILLE = {}, IX = null, MA = null, chargement = false; const tuiles = new Map();
 // Relief interne : toute la chaîne en tuiles ; on découpe une fenêtre de 24 km autour du point voulu
 // Avec un réseau trop faible, on renonce au bout de 15 s au lieu d'attendre sans fin
 async function chercherFichier(u) { const a = new AbortController(), h = setTimeout(() => a.abort(), 15000); try { return await fetch(u, { signal: a.signal }); } finally { clearTimeout(h); } }
 async function lireGz(u) { const r = await chercherFichier(u); if (!r.ok) throw new Error(u + ' ' + r.status); const b = await r.arrayBuffer(), o = new Uint8Array(b, 0, 2); return o[0] === 31 && o[1] === 139 ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))) : new Response(b); }
 const borner = (la, lo, X = IX) => { const m = 162, IX = X; return [clamp(la, IX.lat1 - (IX.ny * IX.s - m) * IX.dla, IX.lat1 - m * IX.dla), clamp(lo, IX.lon0 + m * IX.dlo, IX.lon0 + (IX.nx * IX.s - m) * IX.dlo)]; };
-async function octets(y, x) {
-  const B = IX.bloc, D = MASSIFS[MA].dos; if (!B) return (await lireGz(`${D}/${y}_${x}.gz`)).arrayBuffer();
-  if (!IX.blocs.includes(`${y / B | 0}_${x / B | 0}`)) return null; const u = `${D}/b${y / B | 0}_${x / B | 0}.bin`; let p = tuiles.get(u); tuiles.delete(u); if (!p) { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }); p.catch(() => tuiles.delete(u)); } tuiles.set(u, p);
+async function octets(y, x, L = 'b') {
+  const B = L === 'd' ? 4 : IX.bloc, D = MASSIFS[MA].dos; if (!B) return (await lireGz(`${D}/${y}_${x}.gz`)).arrayBuffer();
+  if (IX.blocs && !IX.blocs.includes(`${y / B | 0}_${x / B | 0}`)) return null; const u = `${D}/${L}${y / B | 0}_${x / B | 0}.bin`; let p = tuiles.get(u); tuiles.delete(u); if (!p) { p = chercherFichier(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }); p.catch(() => tuiles.delete(u)); } tuiles.set(u, p);
   const b = await p, l = new Uint32Array(b, 0, B * B), i = y % B * B + x % B; let d = 4 * B * B; for (let j = 0; j < i; j++) d += l[j]; if (!l[i]) return null; return new Response(new Blob([new Uint8Array(b, d, l[i])]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 // Ouvre les données d'un massif ; celles des massifs déjà ouverts restent en mémoire
 async function ouvrirMassif(m) {
-  if (MA === m) return; const M = MASSIFS[m], D = M.dos; M.d = M.d || await Promise.all([lireJson(D + '/index.json'), lireJson(D + '/kk7.json'), lireGz(D + '/climat.gz').then(r => r.json()), lireGz(D + '/meteo.gz').then(r => r.json())]); [IX, KK7, CLIMAT, GRILLE] = M.d; MA = m;
+  if (MA === m) return; const M = MASSIFS[m], D = M.dos; M.d = M.d || await Promise.all([lireJson(D + '/index.json'), lireJson(D + '/kk7.json'), lireGz(D + '/climat.gz').then(r => r.json()), lireGz(D + '/meteo.gz').then(r => r.json()), lireGz(D + '/noms.gz').then(r => r.json()).catch(() => ({ s: [], c: [], v: [] }))]); [IX, KK7, CLIMAT, GRILLE, NOMS] = M.d; MA = m;
   $('cimg').src = D + '/carte.jpg'; $('cpts').innerHTML = DECOS.filter(d => dansMassif(m, d[0], d[1])).map(d => { const [x, y] = versXY(d[0], d[1]); return `<i style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"></i>`; }).join(''); $('cc').classList.toggle('haut', IX.ny > IX.nx); for (const b of $('cm').children) b.setAttribute('aria-pressed', b.value === m);
   $('cle').textContent = KK7.length ? 'Colonne nette : point connu des pilotes. Colonne pâle : calcul seul. Rond blanc : décollage.' : `${M.nom} : calcul seul pour l’instant, sans points connus des pilotes, donc moins fiable. Rond blanc : décollage.`;
 }
@@ -190,13 +213,23 @@ async function ouvrirMassif(m) {
 const auBord = (m, la, lo) => { const e = MASSIFS[m].e, k = 111.32 * Math.cos(la * R); return Math.min((la - e[0]) * 111.13, (e[1] - la) * 111.13, (lo - e[2]) * k, (e[3] - lo) * k); };
 const dansMassif = (m, la, lo) => auBord(m, la, lo) > 3;
 const massifPour = (z, la, lo) => { const z0 = Object.keys(MASSIFS).find(m => MASSIFS[m].zones.includes(z)); if (z0) return z0; if (MA && auBord(MA, la, lo) > 13) return MA; const m = Object.keys(MASSIFS).reduce((a, b) => auBord(b, la, lo) > auBord(a, la, lo) ? b : a); return auBord(m, la, lo) > 0 ? m : MA; };
-function tuile(y, x) { const k = MA + y + '_' + x; let p = tuiles.get(k); tuiles.delete(k); if (!p) { p = octets(y, x).then(b => { if (!b) return { h: new Uint16Array(IX.s ** 2), lc: new Uint8Array(IX.s ** 2).fill(80) }; const o = new Uint8Array(b), s = IX.s, N = s * s, h = new Uint16Array(N); for (let a = 0; a < s; a++) { let v = 0; for (let i = a * s; i < a * s + s; i++) h[i] = v += o[i] | o[N + i] << 8, v &= 65535; } return { h, lc: o.subarray(2 * N) }; }); p.catch(() => tuiles.delete(k)); } tuiles.set(k, p); if (tuiles.size > 24) tuiles.delete(tuiles.keys().next().value); return p; }
+function tuile(y, x) { const k = MA + y + '_' + x; let p = tuiles.get(k); tuiles.delete(k); if (!p) { p = octets(y, x).then(b => { if (!b) return { h: new Uint16Array(IX.s ** 2), lc: new Uint8Array(IX.s ** 2).fill(80) }; const o = new Uint8Array(b), s = IX.s, N = s * s, h = new Uint16Array(N); for (let a = 0; a < s; a++) { let v = 0; for (let i = a * s; i < a * s + s; i++) h[i] = v += o[i] | o[N + i] << 8, v &= 65535; } return { h, lc: o.subarray(2 * N) }; }); p.catch(() => tuiles.delete(k)); } tuiles.set(k, p); if (tuiles.size > 40) tuiles.delete(tuiles.keys().next().value); return p; }
+// Tuile affichée, deux fois plus fine : relief de 75 m interpolé, plus un écart par pas de 2 m (outils/detail.py) et le sol. Sans ce fichier, on garde le relief de 75 m
+function tuileFine(y, x) {
+  const k = 'f' + MA + y + '_' + x; let p = tuiles.get(k); tuiles.delete(k); if (!p) { p = Promise.all([tuile(y, x), octets(y, x, 'd').catch(e => { console.warn(e); return false; })]).then(([t, b]) => {
+    const s = IX.s, N = 2 * s, h = new Float32Array(N * N), lc = new Uint8Array(N * N), d = b && new Int8Array(b), l = b && new Uint8Array(b, N * N);
+    for (let r = 0, q = 0; r < N; r++) { const v = clamp((r + .5) / 2 - .5, 0, s - 1), j = Math.min(v | 0, s - 2), g = v - j; for (let c = 0; c < N; c++, q++) { const u = clamp((c + .5) / 2 - .5, 0, s - 1), i = Math.min(u | 0, s - 2), f = u - i, a = j * s + i; h[q] = (t.h[a] * (1 - f) + t.h[a + 1] * f) * (1 - g) + (t.h[a + s] * (1 - f) + t.h[a + s + 1] * f) * g + (d ? d[q] * 2 : 0); lc[q] = d ? l[q] * 10 : t.lc[(r >> 1) * s + (c >> 1)]; } }
+    if (b === false) tuiles.delete(k); return { h, lc }; }); p.catch(() => tuiles.delete(k)); }
+  tuiles.set(k, p); return p;
+}
 // Point de grille le plus proche parmi ceux du massif
 const grilleProche = (la, lo) => { const k = `${(Math.round(la * 4) / 4).toFixed(2)},${(Math.round(lo * 4) / 4).toFixed(2)}`; if (GRILLE.grille[k]) return k; let b = null, m = 1e9; for (const q in GRILLE.grille) { const [a, o] = q.split(',').map(Number), d = Math.hypot(a - la, (o - lo) * .7); if (d < m) { m = d; b = q; } } return b; };
 async function fenetre(id, nom, la, lo) {
-  [la, lo] = borner(la, lo); const n = 320, s = IX.s, r0 = Math.round((IX.lat1 - la) / IX.dla) - n / 2, c0 = Math.round((lo - IX.lon0) / IX.dlo) - n / 2, h = new Float32Array(n * n), lc = new Uint8Array(n * n), J = [];
-  for (let y = Math.floor(r0 / s); y <= Math.floor((r0 + n - 1) / s); y++) for (let x = Math.floor(c0 / s); x <= Math.floor((c0 + n - 1) / s); x++) J.push(tuile(y, x).then(t => { for (let r = Math.max(r0, y * s); r < Math.min(r0 + n, y * s + s); r++) for (let c = Math.max(c0, x * s); c < Math.min(c0 + n, x * s + s); c++) { const p = (r - r0) * n + c - c0, q = (r - y * s) * s + c - x * s; h[p] = t.h[q]; lc[p] = t.lc[q]; } }));
-  await Promise.all(J); const lat = IX.lat1 - (r0 + n / 2) * IX.dla, lon = IX.lon0 + (c0 + n / 2) * IX.dlo, F = Modele.terrain({ id, nom, lat, lon, n, cell: 75, h, lc }); F.mx = 75 / IX.dlo; F.mz = 75 / IX.dla; F.clim = CLIMAT[grilleProche(lat, lon)];
+  [la, lo] = borner(la, lo); const n = 320, s = IX.s, r0 = Math.round((IX.lat1 - la) / IX.dla) - n / 2, c0 = Math.round((lo - IX.lon0) / IX.dlo) - n / 2, h = new Float32Array(n * n), lc = new Uint8Array(n * n), J = [], N = 2 * n, hf = new Float32Array(N * N), lf = new Uint8Array(N * N);
+  for (let y = Math.floor(r0 / s); y <= Math.floor((r0 + n - 1) / s); y++) for (let x = Math.floor(c0 / s); x <= Math.floor((c0 + n - 1) / s); x++) J.push(tuile(y, x).then(t => { for (let r = Math.max(r0, y * s); r < Math.min(r0 + n, y * s + s); r++) for (let c = Math.max(c0, x * s); c < Math.min(c0 + n, x * s + s); c++) { const p = (r - r0) * n + c - c0, q = (r - y * s) * s + c - x * s; h[p] = t.h[q]; lc[p] = t.lc[q]; } }), tuileFine(y, x).then(t => { const S = 2 * s; for (let r = Math.max(2 * r0, y * S); r < Math.min(2 * r0 + N, y * S + S); r++) { const a = Math.max(2 * c0, x * S), b = Math.min(2 * c0 + N, x * S + S), p = (r - 2 * r0) * N + a - 2 * c0, q = (r - y * S) * S + a - x * S; hf.set(t.h.subarray(q, q + b - a), p); lf.set(t.lc.subarray(q, q + b - a), p); } }));
+  await Promise.all(J); const lat = IX.lat1 - (r0 + n / 2) * IX.dla, lon = IX.lon0 + (c0 + n / 2) * IX.dlo, F = Modele.terrain({ id, nom, lat, lon, n, cell: 75, h, lc }); F.mx = 75 / IX.dlo; F.mz = 75 / IX.dla; F.clim = CLIMAT[grilleProche(lat, lon)]; F.noms = NOMS; F.hf = hf; F.lf = lf;
+  const hm = F.hm = new Float32Array(n * n); for (let k = 0, p = 0; k < n; k++) for (let i = 0; i < n; i++, p++) { const q = 2 * k * N + 2 * i; hm[p] = (hf[q] + hf[q + 1] + hf[q + N] + hf[q + N + 1]) / 4; } // relief affiché ; le calcul des thermiques garde celui sur lequel il est réglé
+  F.alt = (x, z) => { const u = clamp(x / 75 + n / 2 - .5, 0, n - 1.001), v = clamp(z / 75 + n / 2 - .5, 0, n - 1.001), i = u | 0, k = v | 0, a = u - i, b = v - k, p = k * n + i; return (hm[p] * (1 - a) + hm[p + 1] * a) * (1 - b) + (hm[p + n] * (1 - a) + hm[p + n + 1] * a) * b; };
   F.kk7 = []; for (const [a, b, p] of KK7) { const [x, z] = versXZ(a, b, F); if (Math.abs(x) < 11700 && Math.abs(z) < 11700) F.kk7.push([Math.round(x), Math.round(z), 0, p]); } return F;
 }
 // La carte suit le pilote : nouvelle fenêtre centrée sur lui, sans interrompre le vol
@@ -267,7 +300,7 @@ async function charger(z, la, lo, suivre, nom) {
   if (!suivre) $('att').hidden = false; if (CENTRES[z]) [la, lo] = CENTRES[z]; await ouvrirMassif(massifPour(z, la, lo)); const F = await fenetre(z, ZONES[z] || nom || (gps !== null ? 'Ma position' : nomLieu(la, lo)), la, lo);
   T = F; S.zone = z; if (!METEO[z]) { for (const k of Object.keys(METEO)) if (k !== z) delete METEO[k]; METEO[z] = { run: GRILLE.run, heures: GRILLE.grille[grilleProche(T.lat, T.lon)] }; }
   $('zone').textContent = T.nom; if (gps === null && !suivre) try { localStorage.setItem('lieu', JSON.stringify([T.lat, T.lon, T.nom])); } catch { }
-  poserDecos(); if (suivre) suivre(); else { P = null; oublierChoix(); } if (S.jour && !joursDispo().includes(S.jour)) S.jour = null; poserRelief(); chips(); recalc(); if (!suivre) vueInitiale(); $('att').hidden = true; actualiser(z);
+  lieux = null; poserDecos(); if (suivre) suivre(); else { P = null; oublierChoix(); } if (S.jour && !joursDispo().includes(S.jour)) S.jour = null; poserRelief(); chips(); recalc(); if (!suivre) vueInitiale(); $('att').hidden = true; actualiser(z);
 }
 // Choix d'un endroit sur la carte de la chaîne
 function carteChaine(garder) {
@@ -390,13 +423,25 @@ function hud() {
   $('hud').innerHTML = b((P.vs >= 0 ? '+' : '−') + nf(Math.abs(P.vs), 1), 'vario, m/s') + b(nf(P.alt) + ' m', nf(Math.max(0, as)) + ' m/sol') + b(res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun', 'plafond du jour');
   devL = Modele.devant(res, P);
   majChoix();
-  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => a.d - b.d).slice(0, 4);
-  for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${nf(o.y)} m`; e.p = o; return e; }));
+  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, 5);
+  for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${o.nom ? o.nom + ' ' : ''}${nf(o.y)}${o.nom ? '' : ' m'}`; e.p = { x: o.x, y: o.h, z: o.z }; return e; }));
   // Trajectoire à finesse 8, vent compris, jusqu'au sol
   const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = 8 * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
 }
 // Téléphone lent : la finesse de l'image baisse par paliers tant que l'affichage reste sous 20 images par seconde
 let nIm = 0, sIm = 0; function alleger(ms) { if (!(ms > 0)) return; sIm += Math.min(ms, 1000); if (++nIm < 5 || (nIm < 30 && sIm < 3000)) return; const m = sIm / nIm, r = rd.getPixelRatio(); nIm = sIm = 0; if (m > 50 && r > .6) { rd.setPixelRatio(Math.max(.6, r * .75)); taille(); } }
+// Vue carte : noms des sommets, cols et localités, les plus marquants d'abord, sans se chevaucher ni passer derrière une montagne
+let lieux = null, tRep = 0;
+function reperes(t) {
+  if (!lieux) { const F = (L, type, poids) => L.map(a => { const [x, z] = versXZ(a[0], a[1], T); return { x, z, y: T.alt(x, z), type, nom: a[2], alt: type === 'v' ? 0 : a[3], poids: poids(a) }; }).filter(a => Math.abs(a.x) < 11700 && Math.abs(a.z) < 11700);
+    lieux = [...F(T.noms.s, 's', a => a[4] + a[3] / 4000), ...F(T.noms.c, 'c', () => 2.4), ...F(T.noms.v, 'v', a => a[3] ? 3 + a[3] * 1.5 : 1.5)].sort((a, b) => b.poids - a.poids); $('lab').replaceChildren(); }
+  if (t - tRep > 250) { tRep = t; const vus = [], choisis = new Set(), max = innerWidth < 900 ? 9 : 20, bas = $('bas').getBoundingClientRect(), c = cam.position; let essais = 0;
+    for (const q of lieux) { if (choisis.size >= max || essais > 160) break; const [x, y, w] = ecran(q.x, q.y, q.z), l = q.nom.length * 7.5 + 40, Y = y - 14; if (w > 1 || x < l / 2 || x > innerWidth - l / 2 || Y < 70 || Y > (innerWidth < 900 ? bas.top : innerHeight) - 14 || vus.some(v => Math.abs(v[0] - x) < (v[2] + l) / 2 + 6 && Math.abs(v[1] - Y) < 26)) continue;
+      essais++; let ok = true; for (let i = 1; i < 20 && ok; i++) { const f = 1 - (i / 20) ** 2, X = c.x + (q.x / K - c.x) * f, Z = c.z + (q.z / K - c.z) * f; if (Math.abs(X) < 119 && Math.abs(Z) < 119 && T.alt(X * K, Z * K) > (c.y + (q.y / K - c.y) * f) * K + 30) ok = false; } if (!ok) continue; choisis.add(q); vus.push([x, Y, l]); }
+    for (const e of [...$('lab').children]) if (!choisis.has(e.q)) e.remove(); else choisis.delete(e.q);
+    for (const q of choisis) { const e = document.createElement('div'); e.className = 'som ' + q.type; e.q = q; e.textContent = (q.type === 's' ? '▲ ' : q.type === 'c' ? ')( ' : '') + q.nom + (q.alt ? ' ' + nf(q.alt) : ''); $('lab').append(e); } }
+  for (const e of $('lab').children) { if (!e.q) continue; const [x, y] = ecran(e.q.x, e.q.y, e.q.z); e.style.transform = `translate(${x}px,${y - 14}px) translate(-50%,-50%)`; }
+}
 function image(t) {
   requestAnimationFrame(image); if (!res || document.hidden) { image.t = 0; return; } alleger(t - image.t); const dt = Math.min(.1, (t - (image.t || t)) / 1000); image.t = t; matCol.uniforms.t.value = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : t / 1000;
   if (S.mode === 'vol' && P) {
@@ -411,6 +456,7 @@ function image(t) {
       let ok = w < 1 && x > 0 && x < innerWidth; if (e.d && !ok) { ok = true; x = e.d.ecart < 0 ? 0 : innerWidth; y = 190; } if (e.d) e.dataset.b = w < 1 && x > 0 && x < innerWidth ? '' : e.d.ecart < 0 ? 'g' : 'd'; if (e.p && ok) { const c = cam.position; for (let i = 1; i < 12 && ok; i++) { const f = i / 13; if (T.alt((c.x + (q[0] / K - c.x) * f) * K, (c.z + (q[2] / K - c.z) * f) * K) > (c.y + (q[1] / K - c.y) * f) * K + 25) ok = false; } }
       x = clamp(x, l / 2 + 6, innerWidth - l / 2 - 6); y = e.p ? y - 14 : clamp(y - 18, 152, innerHeight * .5); const bute = () => vus.some(v => Math.abs(v[0] - x) < (v[2] + l) / 2 + 4 && Math.abs(v[1] - y) < (v[3] + h) / 2 + 2);
       if (e.p) { if (bute()) ok = false; } else for (let i = 0; i < 6 && ok && bute(); i++) y += 12; if (ok) vus.push([x, y, l, h]); e.style.visibility = ok ? '' : 'hidden'; e.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`; } }
+  else reperes(t);
   rd.render(sc, cam);
 }
 const echec = e => { console.error(e); if (T) { $('att').hidden = true; $('chaine').hidden = true; const t = web ? 'Cette région n’est pas enregistrée dans le téléphone et le réseau ne répond pas.' : 'Cette carte n’a pas pu être ouverte. Réessayez.'; if (S.mode === 'vol') info(t); else $('msg').textContent = t; return; } $('att').hidden = false; $('att').textContent = web ? 'Aucune région n’est enregistrée dans le téléphone et le réseau ne répond pas.' : 'Le relief n’a pas pu être chargé. Rechargez la page.'; };
