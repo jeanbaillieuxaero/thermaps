@@ -1,0 +1,452 @@
+{
+if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function (...n) { this.textContent = ''; this.append(...n); }; // WebView anciens
+const $ = id => document.getElementById(id), { clamp, R } = Modele, K = 100; // 1 unité 3D = 100 m
+const ZONES = { louron: 'Louron et Luchon', argeles: 'Argelès et Hautacam', accous: 'Accous, vallée d’Aspe', castejon: 'Castejón de Sos', bigorre: 'Bigorre et Campan', couserans: 'Couserans, Saint-Girons', cerdagne: 'Cerdagne et Targasonne', organya: 'Organyà', ager: 'Àger et Montsec', annecy: 'Annecy et Aravis', chamonix: 'Chamonix et Passy', tarentaise: 'Haute Tarentaise', chartreuse: 'Chartreuse, Saint-Hilaire', briancon: 'Briançon', gap: 'Gap et Céüse', laragne: 'Laragne et Chabre', saintvincent: 'Saint-Vincent-les-Forts', saintandre: 'Saint-André-les-Alpes', greolieres: 'Gréolières' };
+// Massifs embarqués ; e : limites du relief (sud, nord, ouest, est) ; g : limites de la grille météo et climat (0,25°)
+const MASSIFS = { pyrenees: { nom: 'Pyrénées', dos: 'data/chaine', e: [41.895, 43.450, -2.050, 3.348], g: [42, 43.25, -1.75, 3], zones: ['louron', 'argeles', 'accous', 'castejon', 'bigorre', 'couserans', 'cerdagne', 'organya', 'ager'] }, alpes: { nom: 'Alpes', dos: 'data/alpes', e: [43.367, 46.650, 5.100, 8.027], g: [43.5, 46.5, 5.25, 7.75], zones: ['annecy', 'chamonix', 'tarentaise', 'chartreuse', 'briancon', 'gap', 'laragne', 'saintvincent', 'saintandre', 'greolieres'] },
+  centre: { nom: 'Massif central', dos: 'data/centre', e: [43.122, 46.750, -1.600, 5.718], g: [43.25, 46.5, -1.5, 5.5], zones: [] },
+  sud: { nom: 'Provence', dos: 'data/sud', e: [42.886, 43.750, 4.600, 7.686], g: [43, 43.75, 4.75, 7.5], zones: [] },
+  corse: { nom: 'Corse', dos: 'data/corse', e: [41.200, 43.100, 8.400, 9.797], g: [41.25, 43, 8.5, 9.75], zones: [] },
+  nordest: { nom: 'Vosges et Jura', dos: 'data/nordest', e: [46.450, 50.251, 4.400, 8.548], g: [46.5, 50.25, 4.5, 8.5], zones: [] },
+  nordouest: { nom: 'Nord et Ouest', dos: 'data/nordouest', e: [46.363, 51.200, -5.200, 5.032], g: [46.5, 51, -5, 5], zones: [] } };
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const TZ = 'Europe/Paris', nf = (x, d = 0) => x.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const cdir = a => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(a / 45) % 8];
+const fmtJ = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'short', day: 'numeric' }), fmtC = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+// Heure locale (Paris) d'un jour AAAA-MM-JJ vers un instant UTC
+function local(j, h) { const u = Date.parse(j + 'T00:00Z') + h * 36e5, p = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', hour: 'numeric', day: 'numeric' }).formatToParts(u); const hl = +p.find(x => x.type === 'hour').value, hu = new Date(u).getUTCHours(); return new Date(u - ((hl - hu + 24) % 24) * 36e5); }
+const heureLoc = d => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d).split(':'); return +p[0] + p[1] / 60; };
+
+const S = { zone: 'louron', jour: null, mode: 'carte', sel: null }; let T, METEO, res, P;
+
+/* ---------- scène ---------- */
+const rd = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true }); rd.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50, 1, .3, 900), ciel = new THREE.Color(0xa9cce3); sc.background = ciel; sc.fog = new THREE.Fog(ciel, 200, 700);
+let sol, socle, col, nuages, plan, marques;
+const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), im = x.createImageData(128, 128); for (let i = 0; i < 16384; i++) { const v = 205 + Math.random() * 50; im.data.set([v, v, v, 255], i * 4); } x.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(24, 24); t.anisotropy = 4; return t; })();
+const bouffee = (() => { const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d'), g = x.createRadialGradient(48, 44, 4, 48, 48, 46); g.addColorStop(0, '#fff'); g.addColorStop(.6, 'rgba(250,252,255,.75)'); g.addColorStop(1, 'rgba(240,246,252,0)'); x.fillStyle = g; x.fillRect(0, 0, 96, 96); return new THREE.CanvasTexture(c); })();
+
+const rond = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
+let sommets = [];
+function trouverSommets() { // points dominants à 1,5 km à la ronde, avec leur altitude
+  const { n, cell, h } = T, r = 20, L = []; for (let k = 4; k < n - 4; k++) for (let i = 4; i < n - 4; i++) { const p = k * n + i, v = h[p]; if (v < h[p - 1] || v < h[p + 1] || v < h[p - n] || v < h[p + n]) continue; let ok = 1, bas = v; for (let b = -r; b <= r && ok; b += 2) for (let a = -r; a <= r; a += 2) { const x = i + a, z = k + b; if (x < 0 || z < 0 || x >= n || z >= n) continue; const u = h[z * n + x]; if (u > v) { ok = 0; break; } bas = Math.min(bas, u); } if (ok && v - bas > 250) L.push({ x: (i - n / 2 + .5) * cell, z: (k - n / 2 + .5) * cell, y: v }); }
+  sommets = L;
+}
+function poserRelief() {
+  trouverSommets();
+  for (const o of [sol, socle]) if (o) { sc.remove(o); o.geometry.dispose(); }
+  const { n, cell, h } = T, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = new Uint32Array((n - 1) * (n - 1) * 6);
+  for (let k = 0, p = 0; k < n; k++) for (let i = 0; i < n; i++, p++) { pos[p * 3] = (i - n / 2 + .5) * cell / K; pos[p * 3 + 1] = h[p] / K; pos[p * 3 + 2] = (k - n / 2 + .5) * cell / K; uv[p * 2] = i / n; uv[p * 2 + 1] = k / n; }
+  let q = 0; for (let k = 0; k < n - 1; k++) for (let i = 0; i < n - 1; i++) { const p = k * n + i; idx.set([p, p + n, p + 1, p + 1, p + n, p + n + 1], q); q += 6; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * n * 3), 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, map: grain });
+  mat.onBeforeCompile = m => { m.uniforms.vol = matCol.uniforms.vol; m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nvarying float haut;varying float loin;').replace('#include <project_vertex>', '#include <project_vertex>\nhaut=position.y;loin=-mvPosition.z;');
+    m.fragmentShader = m.fragmentShader.replace('#include <common>', '#include <common>\nvarying float haut;varying float loin;uniform float vol;\nfloat courbe(float pas,float l){float x=haut/pas,d=fwidth(x);return (1.-smoothstep(l*.5,l*.5+1.,abs(fract(x-.5)-.5)/max(d,1e-5)))*(1.-smoothstep(.12,.4,d));}')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nif(vol>.5){float k=max(courbe(1.,.6)*.28*(1.-smoothstep(30.,60.,loin)),courbe(5.,1.4)*.5*(1.-smoothstep(70.,130.,loin)));diffuseColor.rgb*=1.-k;}'); };
+  sol = new THREE.Mesh(g, mat); sc.add(sol);
+  const b = [], fond = (T.min - 250) / K, bord = []; for (let i = 0; i < n; i++) bord.push(i); for (let k = 1; k < n; k++) bord.push(k * n + n - 1); for (let i = n - 2; i >= 0; i--) bord.push((n - 1) * n + i); for (let k = n - 2; k >= 0; k--) bord.push(k * n);
+  for (let a = 0; a < bord.length - 1; a++) { const A = bord[a] * 3, B = bord[a + 1] * 3, u = [pos[A], pos[A + 1], pos[A + 2]], v = [pos[B], pos[B + 1], pos[B + 2]], u0 = [u[0], fond, u[2]], v0 = [v[0], fond, v[2]]; b.push(...u, ...v, ...u0, ...v, ...v0, ...u0); }
+  const gs = new THREE.BufferGeometry(); gs.setAttribute('position', new THREE.Float32BufferAttribute(b, 3)); socle = new THREE.Mesh(gs, new THREE.MeshBasicMaterial({ color: 0x5d5a55, side: THREE.DoubleSide })); sc.add(socle);
+}
+
+const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+const TEINTE = { // [hiver, printemps, été, automne]
+  10: [[.30, .33, .26], [.25, .40, .20], [.17, .34, .17], [.46, .36, .16]], 30: [[.62, .57, .40], [.45, .56, .31], [.54, .57, .36], [.62, .53, .33]],
+  60: [[.60, .58, .55], [.60, .58, .55], [.63, .60, .56], [.60, .57, .53]], 50: [[.70, .62, .58], [.72, .63, .58], [.74, .64, .58], [.72, .62, .56]], 80: [[.22, .38, .50], [.20, .45, .56], [.16, .47, .60], [.20, .42, .54]] };
+function teinter() {
+  const c = sol.geometry.attributes.color.array, { n, h, lc, gx, gz } = T, s = res.soleil, m = ((res.mois + 12 + 1) % 12) / 3, a = Math.floor(m) % 4, f = clamp((m - Math.floor(m)) * 1.6 - .3, 0, 1);
+  const pal = {}; for (const k in TEINTE) pal[k] = mix(TEINTE[k][a], TEINTE[k][(a + 1) % 4], f); pal[20] = mix(pal[10], pal[30], .5); pal[40] = pal[30]; pal[90] = pal[30]; pal[100] = mix(pal[60], pal[30], .4); pal[70] = [.93, .96, 1];
+  const jour = clamp(s.el / .25, 0, 1), chaud = mix([1.0, .72, .5], [1.0, .98, .93], jour), vu = clamp(.35 + res.kt, .35, 1);
+  const vol = S.mode === 'vol', base = new Float32Array(n * n * 3);
+  for (let p = 0; p < n * n; p++) {
+    const g = Math.hypot(1, gx[p], gz[p]), sud = clamp(-gz[p] * 1.5, -1, 1);
+    let t = pal[lc[p]] || pal[30]; const e = clamp((h[p] - res.neige - 250 * sud) / 160, 0, 1) * (g > 1.6 ? .5 : 1);
+    if (vol && lc[p] !== 80) { const q = clamp((h[p] - T.min) / (T.max - T.min) * 1.15, 0, 1), A = [.40, .56, .38], B = [.66, .70, .56], C = [.80, .79, .77]; t = mix(t, q < .5 ? mix(A, B, q * 2) : mix(B, C, q * 2 - 1), .68); } // en vol : fond de vallée vert, versants clairs, hauteurs grises
+    if (e && lc[p] !== 80) t = mix(t, lc[p] === 10 ? [.62, .68, .70] : [.95, .97, 1], e * (lc[p] === 10 ? .6 : 1));
+    base.set(t, p * 3);
+  }
+  const L = (p, q) => { if (!vol) return base[p * 3 + q]; const i = p % n, k = (p / n) | 0; if (!i || !k || i === n - 1 || k === n - 1) return base[p * 3 + q]; let v = 0; for (const d of [-n - 1, -n, -n + 1, -1, 0, 1, n - 1, n, n + 1]) v += base[(p + d) * 3 + q]; return v / 9; };
+  // en vol, un éclairage de face-côté fixe complète le soleil pour que crêtes et vallons se lisent même à midi ou à l'ombre
+  for (let p = 0; p < n * n; p++) {
+    const g = Math.hypot(1, gx[p], gz[p]), i = Math.max(0, (-gx[p] * s.x + s.y - gz[p] * s.z) / g) * (res.ombre[p] ? 1 : 0), rel = vol ? (gx[p] * .75 + gz[p] * .55) / g : 0;
+    const amb = .42 + .16 * (1 / g) + .12 * (1 - vu) + T.cv[p] / (vol ? 260 : 500) + rel * .5, d = i * (vol ? .62 : .78) * vu * (s.el > 0 ? 1 : 0);
+    for (let q = 0; q < 3; q++) c[p * 3 + q] = Math.pow(clamp(L(p, q) * ([.86, .95, 1.1][q] * Math.max(.18, amb) + chaud[q] * d) * 1.12, 0, 1), 2.0);
+  }
+  sol.geometry.attributes.color.needsUpdate = true;
+  const gris = clamp(1 - res.kt * 1.3, 0, 1); ciel.setRGB(...mix(mix([.93, .74, .60], [.56, .77, .92], jour), [.72, .77, .81], gris)); ciel.convertSRGBToLinear(); sc.fog.color.copy(ciel);
+}
+
+const couleur = v => { const E = [[1, .89, .36], [1, .62, .18], [.93, .24, .24], [.63, .08, .55]], x = clamp(v, 0, 2.999), i = x | 0; return mix(E[i], E[i + 1], x - i); };
+const matCol = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, vol: { value: 0 } },
+  vertexShader: `attribute vec3 teinte;attribute vec4 info;attribute float sur,bout;varying float q,z,e;uniform float vol;varying vec3 c;varying vec4 f;varying vec3 n,v;void main(){c=teinte;f=info;q=sur;e=bout;float d=length((modelViewMatrix*vec4(position,1.)).xyz);z=d;
+    vec4 m=modelViewMatrix*vec4(position+normal*mix(1.1,clamp((d-12.)*.012,0.,.9),vol),1.);n=normalize(normalMatrix*normal);v=normalize(-m.xyz);gl_Position=projectionMatrix*m;}`,
+  // info : hauteur (m), angle, vitesse, accent (thermique devant soi)
+  fragmentShader: `uniform float t,vol;varying float q,z,e;varying vec3 c;varying vec4 f;varying vec3 n,v;void main(){float bord=1.-abs(dot(normalize(n),normalize(v)));
+    float s=fract(f.x/240.-t*f.z*.14+f.y*.159);float fil=smoothstep(.55,.95,s)*(1.-smoothstep(.95,1.,s));
+    float a=.20+.38*bord+.42*fil;vec3 k=mix(c,vec3(1.),fil*.35);a*=q;
+    if(vol>.5){float g=fract(f.x/200.-t*f.z*.12);float an=smoothstep(.0,.25,g)*(1.-smoothstep(.25,.6,g));float trait=smoothstep(.72,.9,bord);float haut=smoothstep(.975,1.,e);
+      float plein=.34+.22*an+.5*trait+.4*haut;float pale=.05+.05*an+.16*trait;a=mix(pale,plein,f.w*step(.8,q));a=max(a,f.w*(1.-step(.8,q))*(.13+.1*an+.4*trait));a*=1.-smoothstep(60.,85.,z);a*=smoothstep(.5,2.5,z);k=mix(c,c*.45,trait*.8);}
+    gl_FragColor=vec4(k,clamp(a,0.,.95));\n#include <colorspace_fragment>\n}` });
+function poserThermiques() {
+  for (const o of [col, nuages, plan, marques]) if (o) { sc.remove(o); o.geometry.dispose(); } col = nuages = plan = marques = null;
+  const M = 24, pos = [], nor = [], te = [], inf = [], su = [], bo = [], idx = [], pn = [], pm = [], cm = [];
+  res.th.forEach((t, j) => {
+    const base = pos.length / 3, c = couleur(t.vario).map(x => Math.pow(x, 2.2));
+    t.axe.forEach(([x, y, z, r, w, el, an], a) => { for (let i = 0; i <= M; i++) { const q = i / M * 2 * Math.PI, L = Math.cos(q) * r * el, l = Math.sin(q) * r, dx = L * Math.cos(an) - l * Math.sin(an), dz = L * Math.sin(an) + l * Math.cos(an); pos.push((x + dx) / K, y / K, (z + dz) / K); const g = Math.hypot(dx, dz); nor.push(dx / g, 0, dz / g); te.push(...c); su.push(t.kk7 ? 1.1 : .5); bo.push(a / 12); inf.push(y - t.sol + j * 71, i === M ? 0 : q, 1, 0); if (a < 12 && i < M) { const p = base + a * (M + 1) + i; idx.push(p, p + M + 1, p + 1, p + 1, p + M + 1, p + M + 2); } } });
+    t.debut = base; t.nb = 13 * (M + 1); for (let i = base; i < base + t.nb; i++) inf[i * 4 + 2] = .6 + t.vario * .5;
+    pm.push(t.x / K, t.sol / K + .25, t.z / K); cm.push(...c);
+    if (t.nuage) { const [x, y, z] = t.axe[12]; for (let i = 0; i < 9; i++) { const a = i * 2.4, r = i ? t.rayon * (.5 + i * .13) : 0; pn.push((x + Math.cos(a) * r) / K, (y + 60 + (i % 3) * 55) / K, (z + Math.sin(a) * r) / K); } }
+  });
+  if (!res.th.length) return;
+  const g = new THREE.BufferGeometry(), at = (g, n, a, k) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); at(g, 'position', pos, 3); at(g, 'normal', nor, 3); at(g, 'teinte', te, 3); at(g, 'info', inf, 4); at(g, 'sur', su, 1); at(g, 'bout', bo, 1); g.setIndex(idx); col = new THREE.Mesh(g, matCol); col.frustumCulled = false; col.renderOrder = 2; sc.add(col);
+  const gm = new THREE.BufferGeometry(); at(gm, 'position', pm, 3); at(gm, 'color', cm, 3); marques = new THREE.Points(gm, new THREE.PointsMaterial({ size: 1.3, vertexColors: true, map: rond, alphaTest: .5 })); sc.add(marques);
+  if (pn.length) { const gn = new THREE.BufferGeometry(); at(gn, 'position', pn, 3); nuages = new THREE.Points(gn, new THREE.PointsMaterial({ map: bouffee, size: 4.2, transparent: true, depthWrite: false, opacity: .85 })); nuages.renderOrder = 3; sc.add(nuages); }
+  const L = T.n * T.cell / K; plan = new THREE.GridHelper(L, 24, 0x14283a, 0x14283a); plan.position.y = res.plafond / K; plan.material.transparent = true; plan.material.opacity = S.mode === 'vol' ? .1 : .22; plan.material.depthWrite = false; sc.add(plan);
+}
+
+/* ---------- pilote ---------- */
+const voile = new THREE.Group(); { // aile vue de dos : arche fine, caissons, suspentes, pilote
+  const f = [], cl = [], N = 28, pt = (i, k) => { const q = (i / N - .5) * 2, a = q * 1.12, c = .013 * Math.sqrt(1 - .75 * q * q); return [Math.sin(a) * .058, Math.cos(a) * .05 - .012 + k * c * .12, k * c]; };
+  for (let i = 0; i < N; i++) { const A = pt(i, -1), B = pt(i + 1, -1), C = pt(i, 1), D = pt(i + 1, 1), o = i < 4 || i >= N - 4 ? [.03, .06, .1] : i % 2 ? [.03, .2, .38] : [.05, .26, .46]; f.push(...A, ...B, ...C, ...B, ...D, ...C); for (let k = 0; k < 6; k++) cl.push(...o); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); voile.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+  const L = []; for (let i = 2; i <= N - 2; i += 4) L.push(...pt(i, 0), i < N / 2 ? -.002 : .002, -.036, 0); const l = new THREE.BufferGeometry(); l.setAttribute('position', new THREE.Float32BufferAttribute(L, 3)); voile.add(new THREE.LineSegments(l, new THREE.LineBasicMaterial({ color: 0x14283a, transparent: true, opacity: .35 })));
+  const p = new THREE.Mesh(new THREE.SphereGeometry(.0045, 10, 8), new THREE.MeshBasicMaterial({ color: 0x14283a })); p.scale.set(1, 1.25, 1.6); p.position.y = -.04; voile.add(p); voile.visible = false; sc.add(voile);
+}
+const capG = new THREE.BufferGeometry(); capG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(61 * 3), 3));
+const ligne = new THREE.Line(capG, new THREE.LineBasicMaterial({ color: 0xffffff })); ligne.frustumCulled = false; ligne.visible = false; sc.add(ligne);
+let barre = 0, vit = 1, gps = null, dernier = null, devL = [], finesse = null, verrou = null;
+
+function placerPilote() {
+  const t = res.th.slice().sort((a, b) => b.vario - a.vario).find(t => Math.abs(t.x) < 8000 && Math.abs(t.z) < 8000);
+  P = { x: 0, z: 0, cap: 0, vs: -1.1, v: 10 }; if (t) { const [tx, tz] = Modele.position(t, (t.sol + t.plafond) / 2); P.x = tx - 1300; P.z = tz + 1900; P.cap = Math.atan2(1300, 1900) / R; }
+  P.alt = Math.max(T.alt(P.x, P.z) + 500, t ? t.plafond - 350 : 0); for (let d = 0; d < 2300; d += 100) P.alt = Math.max(P.alt, T.alt(P.x + Math.sin(P.cap * R) * d, P.z - Math.cos(P.cap * R) * d) + 150 + (d / 8));
+}
+function voler(dt) {
+  P.cap = (P.cap + barre * 22 * dt + 360) % 360; const a = P.cap * R; let w = 0;
+  for (const t of res.th) { if (P.alt < t.sol || P.alt > t.plafond) continue; const [x, z] = Modele.position(t, P.alt), d = Math.hypot(P.x - x, P.z - z), i = clamp(((P.alt - t.sol) / (t.plafond - t.sol) * 12) | 0, 0, 12), r = t.axe[i][3] * 1.3; if (d < r) w = Math.max(w, t.axe[i][4] * (1 - (d / r) ** 2)); }
+  P.vs += ((w - (barre ? 1.2 : 1.1)) - P.vs) * Math.min(1, dt); const lim = T.n * T.cell / 2 - 200;
+  const vx = Math.sin(a) * 10 + res.vent.u * .7, vz = -Math.cos(a) * 10 - res.vent.v * .7; P.v = Math.hypot(vx, vz);
+  P.x = clamp(P.x + vx * dt, -lim, lim); P.z = clamp(P.z + vz * dt, -lim, lim); P.alt = Math.max(P.alt + P.vs * dt, T.alt(P.x, P.z) + 3); P.pose = P.alt < T.alt(P.x, P.z) + 4;
+}
+
+/* ---------- GPS ---------- */
+// Le téléphone donne la hauteur sur l'ellipsoïde ; dans les Pyrénées elle dépasse l'altitude carte d'environ 50 m.
+const GEOIDE = 50;
+const versXZ = (la, lo, F = T) => [(lo - F.lon) * F.mx, -(la - F.lat) * F.mz], versLL = (x, z, F = T) => [F.lat - z / F.mz, F.lon + x / F.mx];
+async function surFix(p) {
+  const c = p.coords; if (chargement) return; const Mx = massifPour('', c.latitude, c.longitude);
+  if (Mx !== MA) { if (Date.now() - essaiRate < 20000) return; chargement = true; try { P.reel = false; dernier = null; await charger(`p${c.latitude.toFixed(2)},${c.longitude.toFixed(2)}`, c.latitude, c.longitude); if (!P) placerPilote(); } catch (e) { console.warn(e); $('att').hidden = true; essaiRate = Date.now(); horsZone = true; info(`GPS reçu, mais la région « ${MASSIFS[Mx].nom} » n’est pas enregistrée et le réseau ne répond pas. La vue reste en simulation.`); return; } finally { chargement = false; } if (gps === null) return; }
+  const [cla, clo] = borner(c.latitude, c.longitude), hors = Math.hypot((c.longitude - clo) * 81500, (c.latitude - cla) * 111132);
+  if (hors < 10000) { const [x, z] = versXZ(c.latitude, c.longitude); if (Math.max(Math.abs(x), Math.abs(z)) > 7500 && (Math.abs(cla - T.lat) > .01 || Math.abs(clo - T.lon) > .01)) { await recentrer(c.latitude, c.longitude); if (gps === null) return; } }
+  const [x, z] = versXZ(c.latitude, c.longitude), lim = T.n * T.cell / 2 - 100;
+  if (Math.abs(x) > lim || Math.abs(z) > lim) { info(`${natif ? 'GPS reçu. ' : ''}Vous êtes à ${nf(Math.max(1, hors / 1000))} km des cartes internes, la vue reste en simulation.`); P.reel = false; horsZone = true; return; } horsZone = false;
+  const alt = c.altitude == null ? T.alt(x, z) + 2 : c.altitude - (c.mer || /iPhone|iPad/.test(navigator.userAgent) ? 0 : GEOIDE), t = p.timestamp; let cap = P.reel ? P.cap : 0, vs = 0, v = c.speed ?? 0;
+  if (dernier && t > dernier.t) { const dt = (t - dernier.t) / 1000, d = Math.hypot(x - dernier.x, z - dernier.z); vs = (alt - dernier.alt) / dt; if (c.speed == null) v = d / dt; if (d > 4) cap = (Math.atan2(x - dernier.x, -(z - dernier.z)) / R + 360) % 360; vs = (P.vs || 0) * .6 + vs * .4; }
+  if (c.heading != null && !isNaN(c.heading) && v > 1.5) cap = c.heading;
+  dernier = { x, z, alt, t }; const neuf = !P.reel; P.cible = { x, z, alt, cap }; if (neuf) { Object.assign(P, P.cible); oublierChoix(); } if (c.altitude == null) vs = 0; if (baro && Date.now() - baro.t < 3000) { vs = baro.vs; if (baro.cale) P.cible.alt = baro.alt; } Object.assign(P, { v, vs, reel: true, pose: false, recu: Date.now() });
+  info(c.accuracy > 60 ? `Position GPS imprécise (± ${nf(c.accuracy)} m).` : '');
+}
+// Capteurs de l'appli Android : baromètre 5 fois par seconde, GPS une fois par seconde
+let baro = null, horsZone = false, essaiRate = 0; const natif = window.Capteurs || null;
+window.__baro = (alt, vs, cale) => { baro = { alt, vs, cale, t: Date.now() }; if (P?.reel) { P.vs = vs; if (cale && P.cible) P.cible.alt = alt; } $('cap').textContent = `Baromètre : ${cale ? nf(alt) + ' m, ' : ''}${vs >= 0 ? '+' : '−'}${nf(Math.abs(vs), 1)} m/s`; $('cap').hidden = gps === null || (P?.reel && !horsZone); };
+window.__gps = p => { if (gps !== null) surFix(p).catch(echec); };
+window.__refus = c => { info({ refus: 'Position refusée. Autorisez la position précise dans les réglages de l’appli.', eteint: 'Le GPS du téléphone est éteint. Activez la localisation.', absent: 'Ce téléphone n’a pas de GPS.' }[c]); if (c !== 'eteint') { arretGps(); } };
+window.__retour = () => { if (!$('regions').hidden) { $('regions').hidden = true; return true; } if (!$('chaine').hidden) { $('chaine').hidden = true; return true; } if (!$('ema').hidden) { fermerE(); return true; } if (S.mode === 'vol') { mode('carte'); return true; } return false; };
+function arretGps() { if (natif) natif.arreter(); else if (gps !== null) navigator.geolocation.clearWatch(gps); baro = null; horsZone = false; $('cap').hidden = true; gps = null; dernier = null; P.reel = false; $('gps').setAttribute('aria-pressed', false); verrou?.release?.().catch(() => { }); verrou = null; boutons(); }
+$('gps').onclick = () => {
+  if (gps !== null) { arretGps(); info('Simulation'); return; }
+  if (natif) { gps = 'natif'; info(natif.baro() ? 'Recherche de la position…' : 'Pas de baromètre sur ce téléphone, vario calculé par GPS. Recherche de la position…'); $('gps').setAttribute('aria-pressed', true); natif.demarrer(); maintenant(); boutons(); return; }
+  if (!navigator.geolocation) return info('Ce navigateur ne donne pas la position.');
+  info('Recherche de la position…'); $('gps').setAttribute('aria-pressed', true);
+  gps = navigator.geolocation.watchPosition(p => surFix(p).catch(echec), e => { const perdu = e.code !== 1 && P.reel; if (perdu) return info('Signal GPS perdu, dernière position affichée.'); if (e.code === 1) { arretGps(); info('Position refusée. Dans cette page hébergée par Claude, le GPS est bloqué : la vue reste en simulation. Il fonctionnera dans l’appli installée.'); } else info('Pas encore de position GPS.'); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  navigator.wakeLock?.request('screen').then(v => verrou = v).catch(() => { }); maintenant(); boutons();
+};
+function maintenant() { const j = fmtC.format(new Date()), h = heureLoc(new Date()); if (joursDispo().includes(j)) S.jour = j; else { S.jour = null; $('mois').value = new Date().getMonth(); } $('heure').value = clamp(h, 8, 20); chips(); recalc(); }
+setInterval(() => { if (gps !== null) { maintenant(); actualiser(S.zone); } }, 3e5);
+const boutons = () => { for (const b of ['g', 'd', 'vit']) $(b).hidden = gps !== null; };
+const heberge = window.top === window, web = !natif && heberge && isSecureContext && !!navigator.serviceWorker && !/claude/.test(location.hostname); $('gps').hidden = !heberge; // GPS bloqué dans une page intégrée
+const info = t => { $('info').textContent = t; $('info').hidden = !t; };
+
+/* ---------- interface ---------- */
+let CENTRES = {}, KK7 = [], CLIMAT = {}, GRILLE = {}, IX = null, MA = null, chargement = false; const tuiles = new Map();
+// Relief interne : toute la chaîne en tuiles ; on découpe une fenêtre de 24 km autour du point voulu
+// Avec un réseau trop faible, on renonce au bout de 15 s au lieu d'attendre sans fin
+async function chercherFichier(u) { const a = new AbortController(), h = setTimeout(() => a.abort(), 15000); try { return await fetch(u, { signal: a.signal }); } finally { clearTimeout(h); } }
+async function lireGz(u) { const r = await chercherFichier(u); if (!r.ok) throw new Error(u + ' ' + r.status); const b = await r.arrayBuffer(), o = new Uint8Array(b, 0, 2); return o[0] === 31 && o[1] === 139 ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))) : new Response(b); }
+const borner = (la, lo, X = IX) => { const m = 162, IX = X; return [clamp(la, IX.lat1 - (IX.ny * IX.s - m) * IX.dla, IX.lat1 - m * IX.dla), clamp(lo, IX.lon0 + m * IX.dlo, IX.lon0 + (IX.nx * IX.s - m) * IX.dlo)]; };
+async function octets(y, x) {
+  const B = IX.bloc, D = MASSIFS[MA].dos; if (!B) return (await lireGz(`${D}/${y}_${x}.gz`)).arrayBuffer();
+  if (!IX.blocs.includes(`${y / B | 0}_${x / B | 0}`)) return null; const u = `${D}/b${y / B | 0}_${x / B | 0}.bin`; let p = tuiles.get(u); tuiles.delete(u); if (!p) { p = fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }); p.catch(() => tuiles.delete(u)); } tuiles.set(u, p);
+  const b = await p, l = new Uint32Array(b, 0, B * B), i = y % B * B + x % B; let d = 4 * B * B; for (let j = 0; j < i; j++) d += l[j]; if (!l[i]) return null; return new Response(new Blob([new Uint8Array(b, d, l[i])]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+// Ouvre les données d'un massif ; celles des massifs déjà ouverts restent en mémoire
+async function ouvrirMassif(m) {
+  if (MA === m) return; const M = MASSIFS[m], D = M.dos; M.d = M.d || await Promise.all([lireJson(D + '/index.json'), lireJson(D + '/kk7.json'), lireGz(D + '/climat.gz').then(r => r.json()), lireGz(D + '/meteo.gz').then(r => r.json())]); [IX, KK7, CLIMAT, GRILLE] = M.d; MA = m;
+  $('cimg').src = D + '/carte.jpg'; $('cpts').innerHTML = DECOS.filter(d => dansMassif(m, d[0], d[1])).map(d => { const [x, y] = versXY(d[0], d[1]); return `<i style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"></i>`; }).join(''); $('cc').classList.toggle('haut', IX.ny > IX.nx); for (const b of $('cm').children) b.setAttribute('aria-pressed', b.value === m);
+  $('cle').textContent = KK7.length ? 'Colonne nette : point connu des pilotes. Colonne pâle : calcul seul. Rond blanc : décollage.' : `${M.nom} : calcul seul pour l’instant, sans points connus des pilotes, donc moins fiable. Rond blanc : décollage.`;
+}
+// Distance au bord de la carte d'un massif, en km ; on ouvre celui où l'on est le plus à l'intérieur
+const auBord = (m, la, lo) => { const e = MASSIFS[m].e, k = 111.32 * Math.cos(la * R); return Math.min((la - e[0]) * 111.13, (e[1] - la) * 111.13, (lo - e[2]) * k, (e[3] - lo) * k); };
+const dansMassif = (m, la, lo) => auBord(m, la, lo) > 3;
+const massifPour = (z, la, lo) => { const z0 = Object.keys(MASSIFS).find(m => MASSIFS[m].zones.includes(z)); if (z0) return z0; if (MA && auBord(MA, la, lo) > 13) return MA; const m = Object.keys(MASSIFS).reduce((a, b) => auBord(b, la, lo) > auBord(a, la, lo) ? b : a); return auBord(m, la, lo) > 0 ? m : MA; };
+function tuile(y, x) { const k = MA + y + '_' + x; let p = tuiles.get(k); tuiles.delete(k); if (!p) { p = octets(y, x).then(b => { if (!b) return { h: new Uint16Array(IX.s ** 2), lc: new Uint8Array(IX.s ** 2).fill(80) }; const o = new Uint8Array(b), s = IX.s, N = s * s, h = new Uint16Array(N); for (let a = 0; a < s; a++) { let v = 0; for (let i = a * s; i < a * s + s; i++) h[i] = v += o[i] | o[N + i] << 8, v &= 65535; } return { h, lc: o.subarray(2 * N) }; }); p.catch(() => tuiles.delete(k)); } tuiles.set(k, p); if (tuiles.size > 24) tuiles.delete(tuiles.keys().next().value); return p; }
+// Point de grille le plus proche parmi ceux du massif
+const grilleProche = (la, lo) => { const k = `${(Math.round(la * 4) / 4).toFixed(2)},${(Math.round(lo * 4) / 4).toFixed(2)}`; if (GRILLE.grille[k]) return k; let b = null, m = 1e9; for (const q in GRILLE.grille) { const [a, o] = q.split(',').map(Number), d = Math.hypot(a - la, (o - lo) * .7); if (d < m) { m = d; b = q; } } return b; };
+async function fenetre(id, nom, la, lo) {
+  [la, lo] = borner(la, lo); const n = 320, s = IX.s, r0 = Math.round((IX.lat1 - la) / IX.dla) - n / 2, c0 = Math.round((lo - IX.lon0) / IX.dlo) - n / 2, h = new Float32Array(n * n), lc = new Uint8Array(n * n), J = [];
+  for (let y = Math.floor(r0 / s); y <= Math.floor((r0 + n - 1) / s); y++) for (let x = Math.floor(c0 / s); x <= Math.floor((c0 + n - 1) / s); x++) J.push(tuile(y, x).then(t => { for (let r = Math.max(r0, y * s); r < Math.min(r0 + n, y * s + s); r++) for (let c = Math.max(c0, x * s); c < Math.min(c0 + n, x * s + s); c++) { const p = (r - r0) * n + c - c0, q = (r - y * s) * s + c - x * s; h[p] = t.h[q]; lc[p] = t.lc[q]; } }));
+  await Promise.all(J); const lat = IX.lat1 - (r0 + n / 2) * IX.dla, lon = IX.lon0 + (c0 + n / 2) * IX.dlo, F = Modele.terrain({ id, nom, lat, lon, n, cell: 75, h, lc }); F.mx = 75 / IX.dlo; F.mz = 75 / IX.dla; F.clim = CLIMAT[grilleProche(lat, lon)];
+  F.kk7 = []; for (const [a, b, p] of KK7) { const [x, z] = versXZ(a, b, F); if (Math.abs(x) < 11700 && Math.abs(z) < 11700) F.kk7.push([Math.round(x), Math.round(z), 0, p]); } return F;
+}
+// La carte suit le pilote : nouvelle fenêtre centrée sur lui, sans interrompre le vol
+async function recentrer(la, lo) { if (chargement) return; const V = T; chargement = true; try { await charger(`p${la.toFixed(2)},${lo.toFixed(2)}`, la, lo, () => { const dx = (T.lon - V.lon) * T.mx, dz = -(T.lat - V.lat) * T.mz; for (const o of [P, P?.cible, dernier]) if (o) { o.x -= dx; o.z -= dz; } }); } finally { chargement = false; } }
+const joursDispo = () => { const c = {}; for (const h of METEO[S.zone].heures) { const j = fmtC.format(new Date(h.t)); c[j] = (c[j] || 0) + 1; } return Object.keys(c); };
+const dateCourante = () => { const h = +$('heure').value; if (S.jour) return local(S.jour, h); const m = +$('mois').value, a = Math.floor(m), j = 15 + Math.round((m - a) * 30.4), y = new Date().getFullYear(); return local(new Date(Date.UTC(y, a, j)).toISOString().slice(0, 10), h); };
+function chips() {
+  $('jours').replaceChildren(...[...joursDispo(), null].map(j => { const b = document.createElement('button'); b.textContent = j ? 'Prévision ' + fmtJ.format(local(j, 12)) : 'Saison type'; b.setAttribute('aria-pressed', S.jour === j); b.onclick = () => { S.jour = j; S.choisi = true; chips(); recalc(); }; return b; })); $('lMois').hidden = !!S.jour;
+}
+function recalc() {
+  if (!T) return; let d = dateCourante(), hors = false; const H = METEO[S.zone].heures;
+  if (S.jour) { const L = H.filter(h => fmtC.format(new Date(h.t)) === S.jour).map(h => Date.parse(h.t)), a = Math.min(...L), b = Math.max(...L); hors = +d < a || +d > b; d = new Date(clamp(+d, a, b)); if (hors) $('heure').value = heureLoc(d); }
+  const wx = S.jour ? Modele.meteoPrevue(H, +d) : Modele.meteoSaison(T.clim, d); res = Modele.calculer(T, wx, d); S.sel = null; $('fiche').hidden = true;
+  teinter(); poserThermiques();
+  const h = heureLoc(d); $('vHeure').textContent = `${Math.floor(h + 1e-6)} h ${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`; $('vMois').textContent = MOIS[Math.floor(+$('mois').value)];
+  const best = Math.max(0, ...res.th.map(t => t.vario)), kmh = res.vent.ms * 3.6, bloc = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
+  $('res').innerHTML = bloc(res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun', 'plafond théorique') + bloc(res.th.length ? '+' + nf(best, 1) + ' m/s' : '0', 'meilleur vario') + bloc(nf(kmh) + ' km/h', res.plafond ? `vent ${cdir(res.vent.de)} au plafond` : `vent ${cdir(res.vent.de)} en altitude`);
+  const m = []; if (!res.th.length) m.push(res.soleil.el < .05 ? 'Soleil trop bas, pas de thermique.' : wx.nuages > 80 ? 'Ciel trop couvert et air trop stable pour des thermiques exploitables.' : 'Air trop stable pour des thermiques exploitables.'); if (wx.pluie > .3) m.push('Pluie ou neige prévue.'); if (kmh > 30 || wx.rafales > 9) m.push(`Vent fort${wx.rafales > 9 ? `, rafales à ${nf(wx.rafales * 3.6)} km/h` : ''}.`);
+  $('msg').textContent = m.join(' ');
+  $('ouvrirE').hidden = !S.jour; if (!$('ema').hidden) S.jour ? emagramme() : fermerE();
+  $('src').textContent = S.jour ? `Prévision AROME de Météo-France, ${METEO[S.zone].direct ? 'reçue le' : 'calcul du'} ${new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, dateStyle: 'long', timeStyle: 'short' }).format(new Date(METEO[S.zone].run))}${METEO[S.zone].direct ? '.' : enDirect ? (S.erreurMeteo ? ', embarquée : la mise à jour en direct a échoué.' : ', embarquée, mise à jour en cours.') : ', figée à la mise en ligne.'}` : 'Saison type : médianes ERA5 de 2015 à 2021, sur les journées sans pluie et plus ensoleillées que la moyenne du mois.';
+  if (S.mode === 'vol' && !P) placerPilote();
+}
+/* AROME en direct (Open-Meteo), dans l'appli et sur un site hébergé : 9 points par zone, gardés pour le vol hors réseau */
+const NIV = [950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500], enDirect = !!natif || /^(?!.*claude).*$/.test(location.hostname) && location.protocol === 'https:' && window.top === window;
+function convertir(rep, T, maintenant) {
+  const n = rep.length, z = rep.map((_, i) => { const [x, y] = versXZ(...PTS(T)[i], T); let s = 0, c = 0; for (let a = -1300; a <= 1300; a += 325) for (let b = -1300; b <= 1300; b += 325) { s += T.alt(x + a, y + b); c++; } return s / c / 1000; }), zm = z.reduce((a, b) => a + b) / n, zz = z.reduce((a, b) => a + (b - zm) ** 2, 0), H = rep[0].hourly, out = [];
+  const moy = (k, i) => { let s = 0, c = 0; for (const r of rep) { const v = r.hourly[k]?.[i]; if (v != null) { s += v; c++; } } return c ? s / c : null; };
+  const droite = (k, i) => { const m = moy(k, i); let s = 0; rep.forEach((r, j) => s += (z[j] - zm) * (r.hourly[k][i] - m)); const p = zz > .001 ? s / zz : 0; return [m - p * zm, p]; };
+  const uv = (v, d, i) => { let u = 0, w = 0, c = 0; for (const r of rep) { const a = r.hourly[v]?.[i], b = r.hourly[d]?.[i]; if (a != null && b != null) { u -= a * Math.sin(b * R); w -= a * Math.cos(b * R); c++; } } return c ? [u / c, w / c] : [null, null]; };
+  H.time.forEach((t, i) => { const h = +t.slice(11, 13); if (h < 6 || h > 19 || rep.some(r => r.hourly.temperature_2m[i] == null || r.hourly.temperature_850hPa[i] == null || r.hourly.relative_humidity_2m[i] == null)) return;
+    const [t0, tz] = droite('temperature_2m', i), [rh0, rhz] = droite('relative_humidity_2m', i), [u10, v10] = uv('wind_speed_10m', 'wind_direction_10m', i);
+    const p = NIV.map(l => [moy(`geopotential_height_${l}hPa`, i), moy(`temperature_${l}hPa`, i), moy(`relative_humidity_${l}hPa`, i), ...uv(`wind_speed_${l}hPa`, `wind_direction_${l}hPa`, i)]); if (p.some(l => l.some(v => v == null))) return;
+    out.push({ t: t + 'Z', t0, tz, rh0, rhz, sw: moy('shortwave_radiation', i), cl: moy('cloud_cover_low', i), cm: moy('cloud_cover_mid', i), ch: moy('cloud_cover_high', i), pr: moy('precipitation', i), g: moy('wind_gusts_10m', i), u10, v10, p }); });
+  return { run: maintenant, direct: true, heures: out };
+}
+const PTS = T => { const L = []; for (const a of [-.075, 0, .075]) for (const b of [-.1, 0, .1]) L.push([T.lat + a, T.lon + b]); return L; };
+const urlMeteo = T => { const v = ['temperature_2m', 'relative_humidity_2m', 'shortwave_radiation', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'precipitation', 'wind_gusts_10m', 'wind_speed_10m', 'wind_direction_10m']; for (const l of NIV) for (const k of ['temperature', 'relative_humidity', 'geopotential_height', 'wind_speed', 'wind_direction']) v.push(`${k}_${l}hPa`); const p = PTS(T); return `https://api.open-meteo.com/v1/forecast?latitude=${p.map(q => q[0].toFixed(3))}&longitude=${p.map(q => q[1].toFixed(3))}&elevation=${p.map(() => 'nan')}&models=meteofrance_arome_france0025&forecast_days=3&timezone=GMT&wind_speed_unit=ms&hourly=${v}`; };
+// Prévisions reçues, gardées dans le téléphone ; on reprend la plus proche quand il n'y a pas de réseau
+const gardees = () => { try { return JSON.parse(localStorage.getItem('arome')) || []; } catch { return []; } };
+const proche = (F, km) => { let b = null; for (const g of gardees()) { const d = Math.hypot((g.lon - F.lon) * 81.5, (g.lat - F.lat) * 111); if (d < km && Date.parse(g.m.heures[g.m.heures.length - 1].t) > Date.now() - 36e5 && (!b || d + (Date.now() - Date.parse(g.m.run)) / 36e5 * 3 < b[0])) b = [d + (Date.now() - Date.parse(g.m.run)) / 36e5 * 3, g, d]; } return b; };
+async function actualiser(z) {
+  if (!enDirect) return; const T0 = T, pr = proche(T0, 40), c = pr?.[1].m;
+  const poser = m => { if (!METEO[z]) return; if (METEO[z].direct && Date.parse(m.run) <= Date.parse(METEO[z].run)) return; METEO[z] = m; if (S.zone !== z) return; const j = joursDispo(), a = fmtC.format(new Date()); if (gps !== null) return maintenant(); if (S.jour && !j.includes(S.jour)) S.jour = null; if (!S.jour && !S.choisi) S.jour = j.find(x => x >= a) || null; chips(); recalc(); };
+  if (c?.heures?.length) poser(c); if (c && pr[2] < 15 && Date.now() - Date.parse(c.run) < 36e5) return;
+  try { const r = await fetch(urlMeteo(T0)); if (!r.ok) throw new Error('météo ' + r.status); const j = await r.json(), m = convertir(Array.isArray(j) ? j : [j], T0, new Date().toISOString()); if (!m.heures.length) throw new Error('prévision vide'); let L = [{ lat: T0.lat, lon: T0.lon, m }, ...gardees().filter(g => Math.hypot((g.lon - T0.lon) * 81.5, (g.lat - T0.lat) * 111) > 5)].slice(0, 20); while (L.length) try { localStorage.setItem('arome', JSON.stringify(L)); break; } catch { L = L.slice(0, L.length >> 1); } poser(m); S.erreurMeteo = null; } catch (e) { S.erreurMeteo = String(e); console.warn(e); if (S.zone === z) recalc(); }
+}
+async function lireJson(u) { const r = await chercherFichier(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); }
+// Décollages de la fenêtre, en points blancs cerclés sur la carte
+let ptsDeco = null; const cercle = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.beginPath(); x.arc(16, 16, 11, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 6; x.strokeStyle = '#14283a'; x.stroke(); return new THREE.CanvasTexture(c); })();
+function poserDecos() {
+  if (ptsDeco) { sc.remove(ptsDeco); ptsDeco.geometry.dispose(); ptsDeco.material.dispose(); ptsDeco = null; } const p = [], l = T.n * T.cell / 2 - 100; for (const d of DECOS) { if (d[6] === 2) continue; const [x, z] = versXZ(d[0], d[1]); if (Math.abs(x) < l && Math.abs(z) < l) p.push(x / K, T.alt(x, z) / K + .12, z / K); }
+  if (!p.length) return; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); ptsDeco = new THREE.Points(g, new THREE.PointsMaterial({ size: 15 * Math.min(devicePixelRatio, 1.75), sizeAttenuation: false, map: cercle, alphaTest: .4 })); ptsDeco.renderOrder = 1; ptsDeco.visible = S.mode !== 'vol'; sc.add(ptsDeco);
+}
+// Décollages connus : chacun peut être mis au centre de sa carte
+let DECOS = []; const loin = (d, la, lo) => Math.hypot((d[0] - la) * 111.13, (d[1] - lo) * 111.32 * Math.cos(la * R));
+const nomLieu = (la, lo) => { let b = null, m = 3; for (const d of DECOS) { if (d[6] === 2) continue; const k = loin(d, la, lo); if (k < m) { m = k; b = d; } } return b ? (m < .3 ? b[2] : 'Près de ' + b[2]) : 'Autre endroit'; };
+const ETAT = ['', 'sur autorisation', 'interdit', 'fermé pour l’instant'], couvert = d => Object.keys(MASSIFS).some(m => dansMassif(m, d[0], d[1]));
+const simple = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const allerDeco = d => { $('chaine').hidden = true; if (gps !== null) arretGps(); charger(`p${d[0].toFixed(3)},${d[1].toFixed(3)}`, d[0], d[1], null, d[2]).catch(echec); };
+function chercher() {
+  const q = simple($('q').value).split(' ').filter(Boolean), L = q.length ? DECOS.filter(d => { const t = d.s || (d.s = simple(d[2] + ' ' + d[3])); return q.every(m => t.includes(m)); }) : [];
+  L.sort((a, b) => loin(a, T.lat, T.lon) - loin(b, T.lat, T.lon)); $('qr').hidden = !q.length;
+  $('qr').replaceChildren(...(L.length ? L.slice(0, 30).map(d => { const b = document.createElement('button'), i = document.createElement('small'); b.textContent = d[2]; i.textContent = [d[3], d[4] ? nf(d[4]) + ' m' : '', d[5] ? 'vent ' + d[5].replace(/;/g, ', ') : '', ETAT[d[6]], couvert(d) ? '' : 'pas encore dans les cartes'].filter(Boolean).join(' · '); if (d[6] === 2) i.className = 'non'; b.disabled = !couvert(d); b.append(i); b.onclick = () => allerDeco(d); return b; }) : [Object.assign(document.createElement('p'), { textContent: 'Aucun décollage trouvé. Touchez l’endroit sur la carte.' })]));
+}
+$('q').oninput = chercher;
+async function charger(z, la, lo, suivre, nom) {
+  if (!suivre) $('att').hidden = false; if (CENTRES[z]) [la, lo] = CENTRES[z]; await ouvrirMassif(massifPour(z, la, lo)); const F = await fenetre(z, ZONES[z] || nom || (gps !== null ? 'Ma position' : nomLieu(la, lo)), la, lo);
+  T = F; S.zone = z; if (!METEO[z]) { for (const k of Object.keys(METEO)) if (k !== z) delete METEO[k]; METEO[z] = { run: GRILLE.run, heures: GRILLE.grille[grilleProche(T.lat, T.lon)] }; }
+  $('zone').textContent = T.nom; if (gps === null && !suivre) try { localStorage.setItem('lieu', JSON.stringify([T.lat, T.lon, T.nom])); } catch { }
+  poserDecos(); if (suivre) suivre(); else { P = null; oublierChoix(); } if (S.jour && !joursDispo().includes(S.jour)) S.jour = null; poserRelief(); chips(); recalc(); if (!suivre) vueInitiale(); $('att').hidden = true; actualiser(z);
+}
+// Choix d'un endroit sur la carte de la chaîne
+function carteChaine(garder) {
+  if (!garder && massifPour(S.zone, T.lat, T.lon) !== MA) { ouvrirMassif(massifPour(S.zone, T.lat, T.lon)).then(() => carteChaine(true)).catch(echec); return; }
+  $('chaine').hidden = false; const im = $('cimg'), ici = dansMassif(MA, T.lat, T.lon), [x, y] = ici ? versXY(T.lat, T.lon) : [50, 50]; $('cici').hidden = !ici; $('cici').style.left = x + '%'; $('cici').style.top = y + '%';
+  const centrer = () => { $('cz').scrollLeft = x / 100 * im.offsetWidth - $('cz').clientWidth / 2; $('cz').scrollTop = y / 100 * im.offsetHeight - $('cz').clientHeight / 2; }; if (im.complete) centrer(); else im.onload = centrer;
+}
+const versXY = (la, lo) => [(lo - IX.lon0) / (IX.nx * IX.s * IX.dlo) * 100, (IX.lat1 - la) / (IX.ny * IX.s * IX.dla) * 100];
+$('cimg').onclick = e => { const r = $('cimg').getBoundingClientRect(), lo = IX.lon0 + (e.clientX - r.left) / r.width * IX.nx * IX.s * IX.dlo, la = IX.lat1 - (e.clientY - r.top) / r.height * IX.ny * IX.s * IX.dla; const px = r.width / (IX.nx * IX.s * IX.dlo * 111.32 * Math.cos(la * R)); let b = null, m = 18 / px; for (const d of DECOS) { const k = loin(d, la, lo); if (k < m) { m = k; b = d; } } if (b) return allerDeco(b); $('chaine').hidden = true; if (gps !== null) arretGps(); charger(`p${la.toFixed(2)},${lo.toFixed(2)}`, la, lo).catch(echec); };
+$('cfin').onclick = () => { $('chaine').hidden = true; };
+function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = entrees.visible = false; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) plan.material.opacity = v ? .1 : .22; } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation : dirigez la voile, ou activez le GPS.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
+$('mVol').onclick = () => mode('vol'); $('mCarte').onclick = () => mode('carte');
+$('zone').onclick = () => { $('q').value = ''; chercher(); carteChaine(); }; let tr; for (const i of ['heure', 'mois']) $(i).oninput = () => { cancelAnimationFrame(tr); tr = requestAnimationFrame(recalc); };
+for (const [b, s] of [['g', -1], ['d', 1]]) { $(b).onpointerdown = e => { barre = s; $(b).setPointerCapture(e.pointerId); }; $(b).onpointerup = $(b).onpointercancel = () => barre = 0; $(b).oncontextmenu = e => e.preventDefault(); $(b).onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') barre = s; }; $(b).onkeyup = () => barre = 0; }
+addEventListener('keydown', e => { if (S.mode === 'vol' && gps === null && !/INPUT|SELECT/.test(e.target.tagName)) { if (e.key === 'ArrowLeft') barre = -1; if (e.key === 'ArrowRight') barre = 1; } }); addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) barre = 0; });
+$('vit').onclick = () => { vit = { 1: 4, 4: 12, 12: 1 }[vit]; $('vit').textContent = '×' + vit; };
+
+/* ---------- émagramme AROME ---------- */
+let depart = null; const NS = 'http://www.w3.org/2000/svg';
+function fermerE() { $('ema').hidden = true; $('ouvrirE').focus(); }
+$('ouvrirE').onclick = () => { $('ema').hidden = false; depart = null; emagramme(); $('fermerE').focus(); }; $('fermerE').onclick = fermerE;
+for (const [b, s] of [['hm', -1], ['hp', 1]]) $(b).onclick = () => { $('heure').value = clamp(Math.round(+$('heure').value) + s, 8, 20); recalc(); };
+$('dep').oninput = e => { depart = +e.target.value; emagramme(); };
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('ema').hidden) fermerE(); });
+function emagramme() {
+  const wx = res.wx, W = $('esvg').clientWidth || 340, Hh = $('esvg').clientHeight || 420, best = res.th.slice().sort((a, b) => b.vario - a.vario)[0];
+  const z0 = depart ?? Math.round((best ? best.sol : T.min + (T.max - T.min) * .35) / 50) * 50, dep = $('dep'); dep.min = Math.ceil(T.min / 50) * 50; dep.max = Math.floor(T.max / 50) * 50; dep.value = z0;
+  // chaleur moyenne reçue par les pentes proches de cette altitude
+  let sH = 0, nH = 0; for (let p = 0; p < T.h.length; p += 3) if (Math.abs(T.h[p] - z0) < 75) { sH += res.fm[p]; nH++; } const H = depart === null && best ? best.H : nH ? sH / nH : 0, pa = Modele.parcelle(wx, depart === null && best ? best.sol : z0, H), zd = depart === null && best ? best.sol : z0;
+  const zmin = Math.floor(T.min / 500) * 500, zmax = Math.max(4500, Math.ceil((pa.sommet + 700) / 500) * 500), g = 40, d = 62, h = 20, b = 26, X0 = g, X1 = W - d, Y = z => h + (zmax - z) / (zmax - zmin) * (Hh - h - b);
+  const obl = 6.5, env = wx.prof.filter(l => l[0] >= T.min && l[0] <= zmax + 700), pts = [[T.min, wx.ts(T.min), wx.td(T.min)], ...env.filter(l => l[0] > T.min + 60).map(l => [l[0], l[1], Modele.rosee(l[1], l[2])])];
+  const red = (t, z) => t + obl * (z - zmin) / 1000, vis = pts.filter((p, i) => p[0] <= zmax || (i && pts[i - 1][0] < zmax)), tous = [...vis.map(p => red(p[1], p[0])), ...vis.map(p => red(p[2], p[0])).map((v, i) => Math.max(v, red(vis[i][1], vis[i][0]) - 22)), red(pa.t0, zd)], a = Math.floor((Math.min(...tous) - 2) / 5) * 5, c = Math.ceil((Math.max(...tous) + 2) / 5) * 5, X = (t, z) => X0 + (red(t, z) - a) / (c - a) * (X1 - X0);
+  const ch = (L, cls) => `<polyline class="${cls}" points="${L.map(([z, t]) => X(t, z).toFixed(1) + ',' + Y(z).toFixed(1)).join(' ')}"/>`, tx = (x, y, s, cls = '', an = 'start') => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="${cls}" text-anchor="${an}">${s}</text>`;
+  let o = `<defs><clipPath id="cad"><rect x="${X0}" y="${h}" width="${X1 - X0}" height="${Hh - h - b}"/></clipPath></defs>`;
+  for (let z = zmin; z <= zmax; z += 500) o += `<line class="gr" x1="${X0}" x2="${W - 4}" y1="${Y(z)}" y2="${Y(z)}"/>` + (z % 1000 ? '' : tx(X0 - 5, Y(z) + 4, nf(z), 'pt', 'end'));
+  let f = ''; for (let t = a - 60; t <= c; t += 10) f += ch([[zmin, t], [zmax, t]], 'iso'); for (let t = a - 10; t <= c + 40; t += 10) f += ch([[zmin, t], [zmax, t - 9.8 * (zmax - zmin) / 1000]], 'ad');
+  for (let t = Math.ceil(a / 10) * 10; t <= c; t += 10) o += tx(X(t, zmin), Hh - 8, t + ' °C', 'pt', 'middle');
+  const monte = pa.sommet > zd + 100, fin = Math.min(pa.sommet, pa.base); if (monte) f += `<rect class="zone" x="${X0}" width="${X1 - X0}" y="${Y(pa.plafond)}" height="${Math.max(0, Y(zd) - Y(pa.plafond))}"/>`;
+  f += ch(vis.map(p => [p[0], p[2]]), 'td') + ch(vis.map(p => [p[0], p[1]]), 'te');
+  const par = [[zd, pa.t0]]; let z = zd, t = pa.t0, haut = null; while (z < Math.min(fin, zmax)) { z = Math.min(z + 25, fin); par.push([z, t = pa.t0 - 9.8 * (z - zd) / 1000]); }
+  if (pa.base < pa.sommet) { while (z < zmax) { const pr = 1013.25 * Math.pow(1 - z / 44331, 5.2559), es = 6.112 * Math.exp(17.62 * t / (243.12 + t)), r = .622 * es / (pr - es), k = t + 273.15; t -= 25 * 9.81 * (1 + 2.501e6 * r / (287 * k)) / (1005 + 2.501e6 ** 2 * r * .622 / (287 * k * k)); z += 25; if (t <= Modele.lire(wx.prof, z, 1)) { haut = z; break; } par.push([z, t]); } if (haut === null) haut = z; }
+  f += ch(par, 'pa'); o += `<g clip-path="url(#cad)">${f}</g>`; const xs = X(pa.t0, zd); o += `<circle cx="${xs}" cy="${Y(zd)}" r="5" class="dp"/>`;
+  if (monte && pa.plafond > zd + 50) o += `<line class="pl" x1="${X0}" x2="${X1}" y1="${Y(pa.plafond)}" y2="${Y(pa.plafond)}"/>` + tx(X0 + 6, Y(pa.plafond) - 6, `Plafond ${nf(Math.round(pa.plafond / 50) * 50)} m`, 'gl');
+  // vent : au sol puis à chaque niveau AROME, flèche dans le sens où il souffle
+  o += tx(W - 2, 13, 'Vent, km/h', 'pt', 'end'); let der = 1e9; for (const [zz, u, v] of [[T.min + 10, wx.u10, wx.v10], ...env.filter(l => l[0] <= zmax && l[0] > T.min + 60).map(l => [l[0], l[3], l[4]])]) { const y = Y(zz); if (der - y < 19) continue; der = y; const k = Math.hypot(u, v) * 3.6, an = Math.atan2(u, v) / R; o += `<path d="M0 -8 L5 6 L0 3 L-5 6Z" class="${k > 30 ? 'vf' : 'vn'}" transform="translate(${X1 + 18} ${y}) rotate(${an.toFixed(0)})"/>` + tx(X1 + 32, y + 5, nf(k), k > 30 ? 'vf' : ''); }
+  $('esvg').setAttribute('viewBox', `0 0 ${W} ${Hh}`); $('esvg').innerHTML = o;
+  const hl = heureLoc(dateCourante()); $('eT').textContent = T.nom; $('eH').textContent = `${fmtJ.format(dateCourante())}, ${Math.floor(hl + 1e-6)} h ${String(Math.round((hl % 1) * 60) % 60).padStart(2, '0')}`; $('vDep').textContent = `Départ ${nf(Math.round(zd / 10) * 10)} m`;
+  $('eR').textContent = (depart === null && best ? 'Départ du meilleur thermique. ' : '') + (!monte || pa.plafond < zd + 200 ? 'Air stable : une bulle partie de cette altitude s’arrête presque aussitôt.' : pa.base <= pa.sec ? `Cumulus dès ${nf(Math.round(pa.base / 50) * 50)} m, sommets vers ${nf(Math.round(haut / 100) * 100)} m${haut - pa.base > 2500 ? ' : risque de surdéveloppement' : ''}.` : `Thermique bleu : condensation à ${nf(Math.round(pa.base / 50) * 50)} m, au-dessus du plafond.`);
+  S.ema = { ...pa, zd };
+}
+new ResizeObserver(() => { if (!$('ema').hidden) emagramme(); }).observe($('esvg'));
+
+/* ---------- caméra ---------- */
+const o = { x: 0, y: 14, z: 0, d: 260, a: .5, e: .72 }, cv = { init: false, az: 0, el: 0 }; const doigts = new Map(); let bouge = 0;
+function vueInitiale() { o.x = o.z = 0; o.y = (T.min + T.max) / 2 / K; o.d = cam.aspect < 1 ? 330 : 230; o.a = .5; o.e = .7; }
+function orbiter(dx, dy) { if (S.mode === 'vol') { cv.az = clamp(cv.az - dx * .005, -2.6, 2.6); cv.el = clamp(cv.el + dy * .004, -.3, 1.1); return; } o.a -= dx * .006; o.e = clamp(o.e + dy * .005, .08, 1.5); }
+function glisser(dx, dy) { const k = o.d / innerHeight, c = Math.cos(o.a), s = Math.sin(o.a); o.x = clamp(o.x - (dx * c + dy * s) * k, -120, 120); o.z = clamp(o.z - (-dx * s + dy * c) * k, -120, 120); }
+const zoom = f => { o.d = clamp(o.d * f, 15, 420); }, C = $('c');
+C.onpointerdown = e => { C.setPointerCapture(e.pointerId); doigts.set(e.pointerId, [e.clientX, e.clientY]); if (doigts.size === 1) bouge = 0; else bouge = 99; };
+C.onpointermove = e => { const a = doigts.get(e.pointerId); if (!a) return; const dx = e.clientX - a[0], dy = e.clientY - a[1]; bouge += Math.abs(dx) + Math.abs(dy); if (doigts.size === 1) (e.shiftKey || e.buttons === 2) && S.mode === 'carte' ? glisser(dx, dy) : orbiter(dx, dy); else if (doigts.size === 2 && S.mode === 'carte') { const b = [...doigts].find(q => q[0] !== e.pointerId)[1], d0 = Math.hypot(a[0] - b[0], a[1] - b[1]), d1 = Math.hypot(e.clientX - b[0], e.clientY - b[1]); zoom(d0 / Math.max(20, d1)); glisser(dx / 2, dy / 2); } doigts.set(e.pointerId, [e.clientX, e.clientY]); };
+C.onpointerup = C.onpointercancel = e => { doigts.delete(e.pointerId); if (e.type === 'pointerup' && bouge < 8 && S.mode === 'carte') toucher(e.clientX, e.clientY); };
+C.onwheel = e => { e.preventDefault(); zoom(Math.exp(e.deltaY * .001)); }; C.oncontextmenu = e => e.preventDefault();
+const V = new THREE.Vector3(), ecran = (x, y, z) => { V.set(x / K, y / K, z / K).project(cam); return [(V.x + 1) / 2 * innerWidth, (1 - V.y) / 2 * innerHeight, V.z]; };
+function toucher(mx, my) {
+  let best = null; for (const t of res.th) for (const a of t.axe) { const [x, y, w] = ecran(a[0], a[1], a[2]); if (w > 1) continue; const d = Math.hypot(x - mx, y - my) + w; if (d < 30 && (!best || d < best[1])) best = [t, d]; }
+  S.sel = best?.[0] || null; $('fiche').hidden = !best; if (!best) return; const t = best[0];
+  $('fiche').innerHTML = `<button aria-label="Fermer">×</button><h2>+${nf(t.vario, 1)} m/s attendus</h2><dl><dt>Déclenchement</dt><dd>${nf(Math.round(t.sol / 10) * 10)} m, ${/crête|fond/.test(t.face) ? t.face : 'face ' + t.face}</dd><dt>Plafond</dt><dd>${nf(Math.round(t.plafond / 50) * 50)} m</dd><dt>Dérive au sommet</dt><dd>${nf(Math.round(t.derive / 50) * 50)} m</dd><dt>Largeur maximale</dt><dd>${nf(Math.round(t.rayon * 2 / 10) * 10)} m</dd><dt>Cumulus</dt><dd>${t.nuage ? 'probable' : 'non, thermique bleu'}</dd><dt>Vols réels (kk7)</dt><dd>${t.kk7 ? `${t.kk7} % à moins de 100 m` : 'pas de point connu ici'}</dd></dl>`;
+  $('fiche').firstChild.onclick = () => { $('fiche').hidden = true; S.sel = null; };
+}
+function taille() { const w = innerWidth, h = innerHeight; rd.setSize(w, h, false); cam.aspect = w / h; cam.fov = S.mode === 'vol' ? (w < h ? 72 : 55) : 45; const el = S.mode === 'vol' ? $('dev') : $('bas'), b = w < 900 ? Math.min(el.offsetHeight, h * .55) : 0; cam.setViewOffset(w, h, 0, b * (S.mode === 'vol' ? .62 : .42), w, h); cam.updateProjectionMatrix(); }
+addEventListener('resize', taille); { const ro = new ResizeObserver(taille); ro.observe($('bas')); ro.observe($('dev')); } 
+
+/* ---------- vue de vol ---------- */
+let tHud = 0, barreTuile = false;
+// Choix stratégique en cross : trois thermiques atteignables, A, B et C, comparables d'un coup d'œil ; on en touche un pour en faire sa cible
+const slots = [null, null, null], LET = 'ABC'; let cible = null, routeC = null, ancre = null, tChoix = 0, resChoix = null, vuAide = false;
+const lignes = slots.map((_, i) => { const li = document.createElement('li'), b = document.createElement('button'); b.onclick = () => viser(i); li.append(b); li.hidden = true; $('liste').append(li); return b; });
+const vide = document.createElement('li'); vide.className = 'vide'; $('liste').append(vide);
+const etiq = slots.map((_, i) => { const e = document.createElement('div'); e.className = 'ch'; e.onclick = () => viser(i); return e; });
+const viseG = new THREE.BufferGeometry(); viseG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(41 * 6 * 3), 3)); const vise = new THREE.Mesh(viseG, new THREE.MeshBasicMaterial({ color: 0x14283a, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false })); vise.frustumCulled = false; vise.visible = false; vise.renderOrder = 4; sc.add(vise);
+const entG = new THREE.BufferGeometry(); entG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); const entrees = new THREE.Points(entG, new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, color: 0xffffff, map: rond, alphaTest: .5, depthTest: false })); entrees.frustumCulled = false; entrees.visible = false; entrees.renderOrder = 5; sc.add(entrees);
+function viser(i) { cible = cible === i ? null : i; vuAide = true; tHud = 0; }
+function oublierChoix() { slots.fill(null); cible = null; routeC = null; ancre = null; resChoix = null; }
+function majChoix() {
+  // route suivie : direction du déplacement sur 600 m, insensible aux tours dans un thermique
+  const [la, lo] = versLL(P.x, P.z); if (!ancre) { ancre = [la, lo]; routeC = P.cap; } const [ax, az] = versXZ(...ancre), dep = Math.hypot(P.x - ax, P.z - az); if (dep > 600) { routeC = (Math.atan2(P.x - ax, -(P.z - az)) / R + 360) % 360; ancre = [la, lo]; }
+  const maint = performance.now(), memes = (s, t) => { const [x, z] = versXZ(s.la, s.lo); return Math.hypot(t.x - x, t.z - z); };
+  if (resChoix !== res || maint - tChoix > 2500) {
+    if (resChoix !== res) for (let i = 0; i < 3; i++) if (slots[i]) { let b = null, m = 400; for (const t of res.th) { const d = memes(slots[i], t); if (d < m) { m = d; b = t; } } if (b) slots[i].t = b; else { slots[i] = null; if (cible === i) cible = null; } }
+    tChoix = maint; resChoix = res; const L = Modele.options(res, T, P, routeC, t => slots.some(s => s?.t === t)), garde = cible !== null ? slots[cible].t : null;
+    const C = L.map(d => d.t).filter(t => !garde || (t !== garde && Math.hypot(t.x - garde.x, t.z - garde.z) > 800)); if (garde) C.unshift(garde); C.length = Math.min(3, C.length);
+    for (let i = 0; i < 3; i++) if (slots[i] && !C.includes(slots[i].t)) slots[i] = null;
+    for (const t of C) if (!slots.some(s => s?.t === t)) { const [a, b] = versLL(t.x, t.z); slots[slots.indexOf(null)] = { t, la: a, lo: b }; }
+    for (const s of slots) if (s) { const c = routeC * R, m = T.n * T.cell / 2 - 300, bord = Math.max(Math.abs(s.t.x + Math.sin(c) * 6000), Math.abs(s.t.z - Math.cos(c) * 6000)) > m; s.relais = Modele.relais(res, T, s.t, routeC); if (!s.relais && bord) s.relais = null; s.plus = bord; }
+  }
+  const E = entG.attributes.position.array; let ne = 0;
+  slots.forEach((s, i) => {
+    const b = lignes[i], e = etiq[i]; b.parentNode.hidden = !s; if (!s) { e.remove(); return; }
+    const d = s.d = Modele.atteindre(res, T, P, s.t); d.ecart = ((d.cap - P.cap + 540) % 360) - 180; const c = `rgb(${couleur(s.t.vario).map(v => v * 255 | 0)})`, ct = s.t.vario > 1.6 ? '#fff' : '#14283a', la = Math.round(d.arrivee / 10) * 10, ici = d.dist < 300, sel = cible === i;
+    const mot = ici ? 'vous y êtes' : d.etat === 'bas' ? (d.libre < 30 && d.arrivee > s.t.sol + 60 ? 'relief sur le trajet' : 'trop bas pour l’atteindre') : d.etat === 'haut' ? 'vous arrivez au plafond' : `arrivée ${nf(la)} m${d.etat === 'juste' ? ', c’est juste' : ''}`;
+    b.setAttribute('aria-pressed', sel); b.className = !ici && (d.etat === 'bas' || d.etat === 'juste') ? 'al' : '';
+    b.innerHTML = `<i style="background:${c};color:${ct}">${LET[i]}</i><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2 L24 26 L15 20 L6 26Z" fill="currentColor" transform="rotate(${d.ecart.toFixed(0)} 15 15)"/></svg><span><b>${nf(d.dist / 1000, 1)} km</b> <em>${mot}</em><small>${s.relais ? `puis ${s.relais}${s.plus ? ' ou plus' : ''} à portée` : s.relais === null ? 'suite pas encore calculée' : 'rien à portée ensuite'}, ${s.t.kk7 ? 'point connu' : 'calcul seul'}</small></span><strong>+${nf(s.t.vario, 1)}<small>m/s</small></strong>`;
+    e.innerHTML = `<b style="background:${c};color:${ct}">${LET[i]}</b>+${nf(s.t.vario, 1)}`; e.className = sel ? 'ch un' : 'ch'; e.l = 0; e.d = d; if (e.parentNode !== $('lab')) $('lab').append(e);
+    if (!ici && d.etat !== 'bas') E.set([d.x / K, d.arrivee / K, d.z / K], 3 * ne++);
+  });
+  entG.setDrawRange(0, ne); entG.attributes.position.needsUpdate = true;
+  const n = slots.filter(Boolean).length, pr = n ? null : res.th.map(t => Modele.atteindre(res, T, P, t)).sort((a, b) => a.dist - b.dist)[0];
+  vide.hidden = n > 0 && (vuAide || n < 2); vide.textContent = n ? 'Touchez A, B ou C pour en faire votre cible.' : !res.th.length ? 'Pas de thermique exploitable à cette heure.' : pr.dist < 300 ? 'Vous êtes dans un thermique, aucun autre à portée devant vous.' : `Aucun thermique à portée devant vous. Le plus proche est à ${nf(pr.dist / 1000, 1)} km.`;
+  const ac = col?.geometry.attributes.info; if (ac) { for (const t of res.th) { const i = slots.findIndex(s => s?.t === t), v = i >= 0 ? (cible === null || cible === i ? 1 : .6) : devL.some(d => d.t === t) ? .22 : 0; for (let k = t.debut; k < t.debut + t.nb; k++) ac.array[k * 4 + 3] = v; } ac.needsUpdate = true; }
+}
+// Ruban du pilote à la cible, le long de la descente prévue
+function tracerCible() {
+  const d = cible !== null && slots[cible]?.d; vise.visible = !!d && d.dist > 300; entrees.visible = true; if (!vise.visible) return; vise.material.color.set(d.etat === 'bas' ? 0xb3261e : 0x14283a);
+  const A = viseG.attributes.position.array, dx = d.x - P.x, dz = d.z - P.z, l = Math.hypot(dx, dz), y = f => (P.alt + (d.arrivee - P.alt) * f) / K - .03; let k = 0;
+  for (let i = 0; i < 41; i++) { const f = i / 41, g = f + .6 / 41, w = q => .006 + q * l / K * .0035, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
+  viseG.attributes.position.needsUpdate = true;
+}
+function hud() {
+  const as = P.alt - T.alt(P.x, P.z), b = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
+  $('hud').innerHTML = b((P.vs >= 0 ? '+' : '−') + nf(Math.abs(P.vs), 1), 'vario, m/s') + b(nf(P.alt) + ' m', nf(Math.max(0, as)) + ' m/sol') + b(res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun', 'plafond du jour');
+  devL = Modele.devant(res, P);
+  majChoix();
+  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => a.d - b.d).slice(0, 4);
+  for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${nf(o.y)} m`; e.p = o; return e; }));
+  // Trajectoire à finesse 8, vent compris, jusqu'au sol
+  const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = 8 * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
+}
+// Téléphone lent : la finesse de l'image baisse par paliers tant que l'affichage reste sous 20 images par seconde
+let nIm = 0, sIm = 0; function alleger(ms) { if (!(ms > 0)) return; sIm += Math.min(ms, 1000); if (++nIm < 5 || (nIm < 30 && sIm < 3000)) return; const m = sIm / nIm, r = rd.getPixelRatio(); nIm = sIm = 0; if (m > 50 && r > .6) { rd.setPixelRatio(Math.max(.6, r * .75)); taille(); } }
+function image(t) {
+  requestAnimationFrame(image); if (!res || document.hidden) { image.t = 0; return; } alleger(t - image.t); const dt = Math.min(.1, (t - (image.t || t)) / 1000); image.t = t; matCol.uniforms.t.value = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : t / 1000;
+  if (S.mode === 'vol' && P) {
+    if (P.reel) { const q = P.cible, f = 1 - Math.exp(-dt * 2.5); P.x += (q.x - P.x) * f; P.z += (q.z - P.z) * f; P.alt += (q.alt - P.alt) * f; P.cap = (P.cap + (((q.cap - P.cap + 540) % 360) - 180) * f + 360) % 360; if (Date.now() - P.recu > 15000) info('Signal GPS perdu, dernière position affichée.'); } else if (!P.pose) { for (let i = 0; i < vit; i++) voler(dt); if (!chargement && !barreTuile && Math.max(Math.abs(P.x), Math.abs(P.z)) > 7500) { const [a, b] = versLL(P.x, P.z), [c, d] = borner(a, b); if (Math.abs(c - T.lat) > .01 || Math.abs(d - T.lon) > .01) recentrer(a, b).catch(e => { console.warn(e); barreTuile = true; }); } } if (P.pose && !P.reel && gps === null) { info('Posé. Touchez Carte puis Vol pour repartir.'); }
+    const a = P.cap * R, rx = P.x / K, ry = P.alt / K, rz = P.z / K; voile.position.set(rx, ry, rz); voile.rotation.set(0, -a, barre * -.45);
+    if (!cv.init) { cv.init = true; cv.a = a; cv.az = cv.el = 0; } let da = ((a - cv.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; cv.a += da * Math.min(1, dt * 2.5); if (!doigts.size) { cv.az *= 1 - Math.min(1, dt * .8); cv.el *= 1 - Math.min(1, dt * .8); }
+    const b = cv.a + cv.az, D = .5, e = .26 + cv.el; cam.position.set(rx - Math.sin(b) * D * Math.cos(e), ry + D * Math.sin(e) + .02, rz + Math.cos(b) * D * Math.cos(e)); const g = T.alt(cam.position.x * K, cam.position.z * K) / K + .12; if (cam.position.y < g) cam.position.y = g; cam.near = .05; cam.lookAt(rx + Math.sin(b) * 2, ry + .22 - 2 * Math.tan(cv.el * .8), rz - Math.cos(b) * 2); cam.updateProjectionMatrix();
+    if (t - tHud > 400) { tHud = t; hud(); } tracerCible();
+  } else { cam.near = 1; cam.position.set(o.x + Math.sin(o.a) * Math.cos(o.e) * o.d, o.y + Math.sin(o.e) * o.d, o.z + Math.cos(o.a) * Math.cos(o.e) * o.d); const g = T.alt(cam.position.x * K, cam.position.z * K) / K + 2; if (cam.position.y < g) cam.position.y = g; cam.lookAt(o.x, o.y, o.z); cam.updateProjectionMatrix(); }
+  cam.updateMatrixWorld(); if (S.mode === 'vol') { const vus = []; for (const e of $('lab').children) {
+      const q = e.p ? [e.p.x, e.p.y, e.p.z] : e.d.t.axe[12]; let [x, y, w] = ecran(q[0], q[1], q[2]); const l = e.l || (e.l = e.offsetWidth), h = e.classList.contains('un') ? 36 : 28;
+      let ok = w < 1 && x > 0 && x < innerWidth; if (e.d && !ok) { ok = true; x = e.d.ecart < 0 ? 0 : innerWidth; y = 190; } if (e.d) e.dataset.b = w < 1 && x > 0 && x < innerWidth ? '' : e.d.ecart < 0 ? 'g' : 'd'; if (e.p && ok) { const c = cam.position; for (let i = 1; i < 12 && ok; i++) { const f = i / 13; if (T.alt((c.x + (q[0] / K - c.x) * f) * K, (c.z + (q[2] / K - c.z) * f) * K) > (c.y + (q[1] / K - c.y) * f) * K + 25) ok = false; } }
+      x = clamp(x, l / 2 + 6, innerWidth - l / 2 - 6); y = e.p ? y - 14 : clamp(y - 18, 152, innerHeight * .5); const bute = () => vus.some(v => Math.abs(v[0] - x) < (v[2] + l) / 2 + 4 && Math.abs(v[1] - y) < (v[3] + h) / 2 + 2);
+      if (e.p) { if (bute()) ok = false; } else for (let i = 0; i < 6 && ok && bute(); i++) y += 12; if (ok) vus.push([x, y, l, h]); e.style.visibility = ok ? '' : 'hidden'; e.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`; } }
+  rd.render(sc, cam);
+}
+const echec = e => { console.error(e); if (T) { $('att').hidden = true; $('chaine').hidden = true; const t = web ? 'Cette région n’est pas enregistrée dans le téléphone et le réseau ne répond pas.' : 'Cette carte n’a pas pu être ouverte. Réessayez.'; if (S.mode === 'vol') info(t); else $('msg').textContent = t; return; } $('att').hidden = false; $('att').textContent = web ? 'Aucune région n’est enregistrée dans le téléphone et le réseau ne répond pas.' : 'Le relief n’a pas pu être chargé. Rechargez la page.'; };
+/* ---------- version web : cartes enregistrées dans le téléphone ---------- */
+let INV = null, enCours = null; const mo = n => nf(n / 1e6) + ' Mo';
+const adresse = f => new URL(f, location.href).href;
+// Vérifie chaque fichier : le téléphone peut en effacer
+async function etatRegion(m) { const c = await caches.open('cartes'), k = new Set((await c.keys()).map(r => r.url)), n = INV[m].fichiers.filter(f => k.has(adresse(f[0]))).length, v = JSON.parse(localStorage.getItem('regions') || '{}')[m]; return { n, total: INV[m].fichiers.length, complet: n === INV[m].fichiers.length, ancien: n > 0 && !!v && v !== INV[m].v }; }
+async function preparerWeb() {
+  await navigator.serviceWorker.register('sw.js'); INV = await lireJson('cartes.json'); $('hors').hidden = false; $('hors').onclick = () => { $('regions').hidden = false; listeRegions(); }; $('rfin').onclick = () => { $('regions').hidden = true; }; await resumer();
+}
+async function resumer() { const E = await Promise.all(Object.keys(INV).map(etatRegion)), n = E.filter(e => e.complet).length; $('hors').textContent = n ? `Cartes hors réseau : ${n} région${n > 1 ? 's' : ''} sur ${E.length}` : 'Enregistrer des cartes pour voler sans réseau'; }
+async function listeRegions() {
+  const p = await navigator.storage?.persisted?.().catch(() => false), pret = !!(await caches.keys()).find(k => k.startsWith('appli-')), L = [];
+  for (const m in INV) { const e = await etatRegion(m), li = document.createElement('li'), t = document.createElement('div'), b = document.createElement('button'), a = enCours?.m === m; t.innerHTML = `<b>${MASSIFS[m].nom}</b><span></span>`; t.lastChild.textContent = a ? `${Math.round(enCours.fait / INV[m].octets * 100)} % reçu` : e.complet ? (e.ancien ? 'Enregistrée, mise à jour disponible' : 'Enregistrée et vérifiée') : e.n ? `Incomplète : ${e.n} fichiers sur ${e.total}` : mo(INV[m].octets); if (e.complet && !a) t.lastChild.className = 'ok'; else if (e.n && !a) t.lastChild.className = 'non';
+    b.textContent = a ? 'Arrêter' : e.complet && !e.ancien ? 'Effacer' : e.n && !e.ancien ? 'Compléter' : e.ancien ? 'Mettre à jour' : 'Enregistrer'; b.disabled = !!enCours && !a; b.onclick = () => a ? enCours.stop.abort() : e.complet && !e.ancien ? effacer(m) : enregistrer(m, e.ancien); li.append(t, b); L.push(li); }
+  $('rl').replaceChildren(...L); $('rp').textContent = !pret ? 'L’appli elle-même n’est pas encore enregistrée. Gardez le réseau et rouvrez cette liste dans un instant.' : p ? 'Le téléphone s’est engagé à garder ces cartes.' : 'Le téléphone peut effacer ces cartes s’il manque de place. Rouvrez cette liste avant chaque vol pour vérifier.';
+}
+async function effacer(m) { const c = await caches.open('cartes'); for (const f of INV[m].fichiers) await c.delete(adresse(f[0])); const v = JSON.parse(localStorage.getItem('regions') || '{}'); delete v[m]; localStorage.setItem('regions', JSON.stringify(v)); await resumer(); listeRegions(); }
+async function enregistrer(m, tout) {
+  if (enCours) return; enCours = { m, fait: 0, stop: new AbortController() }; navigator.storage?.persist?.().catch(() => { }); $('re').textContent = ''; listeRegions(); let vu = 0;
+  try {
+    const c = await caches.open('cartes'), k = new Set((await c.keys()).map(r => r.url)), file = INV[m].fichiers.slice(), un = async () => { for (let f; f = file.shift();) { if (tout || !k.has(adresse(f[0]))) { const r = await fetch(f[0] + '?direct=' + INV[m].v, { signal: enCours.stop.signal }); if (!r.ok) throw new Error(f[0] + ' ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength !== f[1]) throw new Error('fichier incomplet ' + f[0]); await c.put(adresse(f[0]), new Response(b, { headers: { 'Content-Type': f[0].endsWith('.json') ? 'application/json' : f[0].endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream' } })); } enCours.fait += f[1]; if (Date.now() - vu > 700) { vu = Date.now(); listeRegions(); } } };
+    await Promise.all([un(), un(), un(), un()]); const v = JSON.parse(localStorage.getItem('regions') || '{}'); v[m] = INV[m].v; localStorage.setItem('regions', JSON.stringify(v));
+  } catch (e) { enCours.stop.abort(); if (e.name !== 'AbortError') { console.warn(e); $('re').textContent = e.name === 'QuotaExceededError' ? 'Plus assez de place dans le téléphone.' : 'Téléchargement interrompu. Touchez « Compléter » pour reprendre.'; } }
+  enCours = null; await resumer(); listeRegions();
+}
+(async () => {
+  [CENTRES, DECOS] = await Promise.all([lireJson('data/zones.json'), lireJson('data/decos.json')]); for (const m in MASSIFS) { const b = document.createElement('button'); b.value = m; b.textContent = MASSIFS[m].nom; b.onclick = () => ouvrirMassif(m).then(() => carteChaine(true)).catch(echec); $('cm').append(b); }
+  let lieu = null; try { lieu = JSON.parse(localStorage.getItem('lieu')); } catch { } if (!Array.isArray(lieu) || !Object.keys(MASSIFS).some(m => dansMassif(m, lieu[0], lieu[1]))) lieu = null;
+  // Sans réseau, on ouvre la dernière région vue ou, à défaut, la première enregistrée
+  let ouvert = false; for (const m of new Set([lieu ? massifPour('', lieu[0], lieu[1]) : 'pyrenees', ...Object.keys(MASSIFS)])) { try { await ouvrirMassif(m); ouvert = true; if (lieu ? !dansMassif(m, lieu[0], lieu[1]) : m !== 'pyrenees') { const d = DECOS.find(d => dansMassif(m, d[0], d[1]) && auBord(m, d[0], d[1]) > 13); lieu = [d[0], d[1], d[2]]; } break; } catch (e) { console.warn(e); } } if (!ouvert) throw new Error('aucune région');
+  METEO = { louron: { run: GRILLE.run, heures: GRILLE.grille[grilleProche(...(lieu || CENTRES.louron))] } };
+  const j = joursDispo(), now = new Date(), auj = fmtC.format(now), f = j.filter(x => x > auj || (x === auj && heureLoc(now) < 17)); S.jour = f[0] || null; $('mois').value = now.getMonth();
+  taille(); if (lieu) await charger(`p${(+lieu[0]).toFixed(3)},${(+lieu[1]).toFixed(3)}`, +lieu[0], +lieu[1], null, String(lieu[2])); else await charger('louron'); taille(); requestAnimationFrame(image);
+  if (web) preparerWeb().catch(console.warn);
+})().catch(echec);
+window.__app = { rd, get DECOS() { return DECOS; }, allerDeco, borner, dansMassif, MASSIFS, recentrer, charger, versLL, convertir, urlMeteo, PTS, get T() { return T; }, get METEO() { return METEO; }, actualiser, S, get P() { return P; }, get res() { return res; }, get dev() { return devL; }, slots, viser, get cible() { return cible; }, get route() { return routeC; }, o };
+}

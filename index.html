@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<title>Carte des thermiques</title>
+<meta name="claude:search" content="Carte 3D des thermiques probables pour le parapente en France. On choisit un décollage, un jour de prévision ou un mois type, et une heure ; les colonnes d'ascendance, leur dérive et le plafond changent. Les points de déclenchement issus de vols réels ressortent. Un mode vol suit le cap et montre les thermiques devant soi. Relief ombré plein écran, panneaux blancs.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="robots" content="noindex"><link rel="icon" href="icone-192.png"><style>@font-face{font-family:Barlow;font-display:swap;font-weight:500;src:url(polices/barlow-latin-500-normal.woff2)}@font-face{font-family:Barlow;font-display:swap;font-weight:600;src:url(polices/barlow-latin-600-normal.woff2)}@font-face{font-family:Barlow;font-display:swap;font-weight:700;src:url(polices/barlow-latin-700-normal.woff2)}</style>
+<style>
+:root{color-scheme:light;--ink:#14283a;--mut:#52677a;--pan:#fffffff2;--line:#d5dee5;--on:#14283a;--acc:#c2185b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;user-select:none;-webkit-user-select:none;background:#a9cce3;color:var(--ink);font:500 16px/1.35 Barlow,"Roboto Condensed",system-ui,sans-serif}
+canvas#c{position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;touch-action:none;display:block}
+button,select,input{font:inherit;color:inherit}
+button,select{min-height:44px;border:0;border-radius:10px;background:var(--pan);padding:0 14px;cursor:pointer}
+button[aria-pressed=true]{background:var(--on);color:#fff}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+header{position:fixed;top:0;left:0;right:0;padding:10px;display:flex;gap:8px;justify-content:space-between;pointer-events:none}
+header>*{pointer-events:auto}
+h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#zone{max-width:52vw;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#zone::after{content:' ▾'}
+.seg{display:flex;background:var(--pan);border-radius:10px}.seg button{background:none}.seg button[aria-pressed=true]{background:var(--on)}
+#bas{position:fixed;left:0;right:0;bottom:0;max-width:620px;margin:auto;background:var(--pan);border-radius:16px 16px 0 0;padding:12px 16px 14px}
+#res{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+#res b{font-size:26px;line-height:1.1;font-weight:700;font-variant-numeric:tabular-nums}#res span{color:var(--mut);font-size:14px;display:block}
+#msg{margin:8px 0 0;font-size:15px}#msg:empty{display:none}
+#jours{display:flex;gap:6px;overflow-x:auto;margin:10px -16px 4px;padding:3px 16px}#jours button{background:#e8eef2;flex:none}#jours button[aria-pressed=true]{background:var(--on)}
+label.r{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:10px;min-height:44px;font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+details{font-size:14px;color:var(--mut)}summary{min-height:32px;cursor:pointer;color:var(--ink);padding-top:6px}details p{margin:4px 0 8px;max-width:70ch}details[open]{max-height:34vh;overflow:auto}
+#cle{margin:0;font-size:14px;color:var(--mut)}
+#leg{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);margin-top:2px}
+#leg i{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,#ffe35c,#ff9d2e 33%,#ec3d3d 66%,#a0148c)}
+#fiche{position:fixed;left:10px;top:64px;width:min(290px,calc(100vw - 20px));background:var(--pan);border-radius:14px;padding:12px 14px}
+#fiche h2{margin:0 36px 6px 0;font-size:20px;line-height:1.15}#fiche dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:15px}#fiche dt{color:var(--mut)}#fiche dd{margin:0;text-align:right;font-weight:600}
+#fiche button{position:absolute;right:2px;top:2px;background:none;font-size:22px}
+#vol{position:fixed;top:0;right:0;bottom:0;left:0;pointer-events:none}#vol>*{pointer-events:auto}
+#hud{position:absolute;top:64px;left:10px;right:10px;max-width:600px;margin:auto;display:grid;grid-template-columns:repeat(3,1fr);background:#14283ae6;color:#fff;border-radius:12px;padding:8px 6px;text-align:center}
+#hud b{display:block;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}#hud span{font-size:13px;color:#c9d8e4}
+#dev{position:absolute;left:0;right:0;bottom:0;max-width:620px;margin:auto;background:var(--pan);border-radius:16px 16px 0 0;padding:10px 14px 14px}
+#dev ol{list-style:none;margin:0;padding:0;display:grid;gap:4px}#dev li button{width:100%;display:grid;grid-template-columns:34px 26px 1fr auto;gap:8px;align-items:center;text-align:left;padding:5px 8px;background:#eef2f5;min-height:54px}#dev li button *{pointer-events:none}
+#dev li button[aria-pressed=true]{background:var(--on);color:#fff}#dev li i{font-style:normal;font-weight:700;font-size:20px;line-height:34px;text-align:center;border-radius:8px}#dev li svg{width:26px;height:26px}#dev li b{font-size:19px;white-space:nowrap}#dev li em{font-style:normal;font-size:15px;font-weight:600}#dev li small{display:block;font-size:14px;color:var(--mut)}#dev li [aria-pressed=true] small{color:#c9d8e4}#dev li .al em{color:#a5260f}#dev li .al[aria-pressed=true] em{color:#ffb59e}#dev li strong{font-size:22px;font-weight:700;white-space:nowrap}#dev li strong{text-align:right;line-height:1}#dev li strong small{font-weight:500}#dev .vide{font-size:15px;padding:2px 0}
+#lab .ch{pointer-events:auto;cursor:pointer;border:0;padding:3px 9px 3px 3px;font-size:17px}#lab .ch *{pointer-events:none}#lab .ch b{display:inline-block;min-width:24px;text-align:center;border-radius:6px;margin-right:6px}#lab .ch.un{outline:3px solid #fff}#lab .ch[data-b=g]::before{content:'◀ '}#lab .ch[data-b=d]::after{content:' ▶'}
+#dev p{margin:4px 0 8px;font-size:15px}
+#cmd{display:flex;gap:8px;margin-top:10px}#cmd button{background:#e8eef2;flex:1;touch-action:none;user-select:none;-webkit-user-select:none;padding:0 6px}#cmd button[aria-pressed=true]{background:var(--on)}
+#lab div{position:fixed;left:0;top:0;pointer-events:none;background:#14283ae6;color:#fff;border-radius:8px;padding:2px 8px;font-size:15px;font-weight:600;white-space:nowrap;border-left:8px solid}
+#lab .som{background:#ffffffd9;color:#14283a;border:0;font-size:14px;padding:0 6px}
+#lab .un{font-size:19px;padding:4px 10px}
+#ouvrirE{background:#e8eef2;width:100%;font-weight:600;margin-top:4px}
+#ema{position:fixed;top:0;right:0;bottom:0;left:0;background:#fff;padding:12px 14px;display:flex;flex-direction:column;gap:6px;max-width:720px;margin:auto;z-index:5}
+.et,.eh{display:flex;justify-content:space-between;align-items:center}.et h2{margin:0;font-size:22px;line-height:1.1}.et span{color:var(--mut);font-size:14px}#ema button{background:#e8eef2;min-width:52px}#fermerE{font-size:22px}.eh b{font-size:19px;font-variant-numeric:tabular-nums}
+#esvg{flex:1;min-height:200px;width:100%;display:block}#esvg text{font:500 14px Barlow,system-ui,sans-serif;fill:var(--ink)}#esvg .pt{font-size:13px;fill:var(--mut)}#esvg .gl{font-weight:700;font-size:16px;fill:#8a1040;paint-order:stroke;stroke:#fff;stroke-width:4px}
+#esvg polyline{fill:none}.gr{stroke:#dfe6eb}.iso{stroke:#edf1f4}.ad{stroke:#f3dcc8}polyline.te{stroke:#c8232c;stroke-width:3.5}polyline.td{stroke:#1f6fb2;stroke-width:3}polyline.pa{stroke:#14283a;stroke-width:3;stroke-dasharray:7 4}.zone{fill:#ffb02e;opacity:.18}.pl{stroke:#8a1040;stroke-width:2.5}.dp{fill:#14283a}path.vn{fill:#14283a}path.vf,#esvg text.vf{fill:#c8232c}
+.ek{margin:0;font-size:14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.k{width:20px;height:4px;border-radius:2px;margin-left:8px}.k.te{background:#c8232c;margin-left:0}.k.td{background:#1f6fb2}.k.pa{background:repeating-linear-gradient(90deg,#14283a 0 6px,#fff 6px 9px)}#eR{margin:0;min-height:42px}label.ed{grid-template-columns:128px 1fr}
+#chaine{position:fixed;top:0;right:0;bottom:0;left:0;background:#fff;padding:12px 14px;z-index:5;display:flex;flex-direction:column;gap:10px}#chaine p{margin:0;font-size:15px}#cfin{background:#e8eef2;font-size:22px;min-width:52px}
+#cz{overflow:auto;flex:1;margin:0 -14px;background:#6ea0c4;display:flex}#cc{position:relative;height:100%;max-height:620px;flex:none;margin:auto 0}#cimg{height:100%;width:auto;max-width:none;display:block;cursor:crosshair}#cpts{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none}#cpts i{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:#c2185b;border:2px solid #fff}#cpts span{position:absolute;transform:translate(10px,-50%);font-size:14px;font-weight:600;white-space:nowrap;background:#ffffffd9;border-radius:5px;padding:0 5px;margin-left:2px}
+#cc.haut{height:auto;max-height:none;width:max(100%,560px);margin:0 auto}#cc.haut #cimg{width:100%;height:auto}#cm{overflow-x:auto;flex:none}#cm button{flex:1 0 auto;background:#e8eef2;margin:0 2px}#cm button[aria-pressed=true]{background:var(--on);color:#fff}
+#q{min-height:48px;border:2px solid var(--line);border-radius:10px;padding:0 12px;user-select:text;-webkit-user-select:text}#qr{overflow:auto;max-height:46vh;flex:none}#qr button{display:block;width:100%;text-align:left;border-radius:0;border-bottom:1px solid var(--line);padding:6px 4px;font-weight:600}#qr small{display:block;color:var(--mut);font-weight:500;font-size:14px}#qr small.non{color:#a5260f}#qr button:disabled{opacity:.55}
+#cpts i{width:8px!important;height:8px!important;margin:-5px!important;border-width:1px!important}
+#hors{background:#e8eef2;width:100%;font-weight:600;margin-top:4px}#regions{position:fixed;top:0;right:0;bottom:0;left:0;background:#fff;padding:12px 14px;z-index:6;overflow:auto;max-width:720px;margin:auto}#regions p{font-size:15px;margin:10px 0}#rfin{background:#e8eef2;font-size:22px;min-width:52px}#rl{list-style:none;margin:0;padding:0}#rl li{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}#rl b{display:block;font-size:18px}#rl span{font-size:14px;color:var(--mut)}#rl .ok{color:#1b6b3a;font-weight:600}#rl .non,#re{color:#a5260f;font-weight:600}#rl button{background:#e8eef2;min-width:112px}#rl button:disabled{opacity:.5}
+#cici{position:absolute;width:26px;height:26px;margin:-13px;border:3px solid #14283a;border-radius:50%;pointer-events:none}
+[hidden]{display:none!important}
+#att{position:fixed;top:0;right:0;bottom:0;left:0;display:grid;place-content:center;background:#a9cce3;font-size:18px}
+@media(min-width:900px){#bas,#dev{left:16px;right:auto;bottom:16px;width:400px;border-radius:16px}#hud{left:16px;right:auto;width:400px}}
+@media(max-height:560px){#jours{margin-top:4px}#leg{display:none}}
+</style></head><body>
+<canvas id="c" aria-label="Relief en 3D et colonnes de thermiques"></canvas><div id="lab"></div>
+<header><h1>Carte des thermiques</h1><button id="zone" aria-label="Choisir un décollage"></button>
+<div class="seg"><button id="mCarte" aria-pressed="true">Carte</button><button id="mVol" aria-pressed="false">Vol</button></div></header>
+<section id="bas">
+ <div id="res"></div><p id="msg" role="status"></p>
+ <div id="jours"></div><button id="ouvrirE">Voir l’émagramme</button>
+ <label class="r" id="lMois" hidden><span id="vMois"></span><input type="range" id="mois" min="0" max="11.9" step="0.1"></label>
+ <label class="r"><span id="vHeure"></span><input type="range" id="heure" min="8" max="20" step="0.25" value="14"></label>
+ <p id="cle">Colonne nette : point connu des pilotes. Colonne pâle : calcul seul.</p><div id="leg"><span>0</span><i></i><span>3 m/s et plus (vario attendu)</span></div>
+ <button id="hors" hidden></button>
+ <details><summary>Comment c’est calculé</summary><p id="src"></p>
+ <p>Le modèle calcule l’ensoleillement de chaque pente, ombres comprises, puis la chaleur donnée à l’air selon le sol. Cet air remonte le relief et décroche sur les crêtes et les ruptures de pente. La température en altitude fixe le plafond. L’émagramme montre la moyenne AROME de la zone, 11 niveaux de 950 à 500 hPa, avec la température au sol. Le vent de chaque niveau couche et étire les colonnes ; sur la carte d’ensemble elles sont élargies pour rester visibles, en vol, seules les plus lointaines le sont.</p>
+ <p>La limite de neige est une moyenne supposée du mois. Les colonnes nettes partent de points de déclenchement tirés de vols réels (kk7, toutes saisons confondues). Les colonnes pâles viennent du seul calcul : ajusté sur les points kk7, il en retrouve environ 40 % à moins de 500 m dans une zone qu’il n’a pas apprise, donc fiez-vous-y peu. Ne décidez pas d’un décollage avec cette carte.</p>
+ <p>En vol, A, B et C sont les trois choix les plus intéressants autour de votre route, selon la distance, le vario attendu, le gain possible et la fiabilité du point. L’arrivée suppose une finesse de 8 et le vent prévu ; le rond blanc montre où vous entreriez dans la colonne. « Puis 3 à portée » compte les thermiques suivants accessibles depuis son plafond dans le sens de la route. « C’est juste » : moins de 200 m sol à l’arrivée ou moins de 100 m au-dessus du relief en chemin.</p>
+ <p>En vol, les couleurs du relief indiquent l’altitude : vallées vertes, hauteurs grises. Une courbe de niveau tous les 100 m, plus marquée tous les 500 m ; ▲ donne l’altitude des sommets. Les autres couleurs vives sont des thermiques.</p>
+ <p>Points de déclenchement : <a href="https://thermal.kk7.ch">thermal.kk7.ch</a>, M. von Känel, CC BY-NC-SA 4.0, usage non commercial. Décollages : fichier des terrains de la FFVL sur data.gouv.fr, Licence Ouverte 2.0, 30 décembre 2026 ; vérifiez l’état du site avant de voler. Autres données : Météo-France AROME et Copernicus ERA5 via Open-Meteo (CC BY 4.0), relief Terrain Tiles (Mapzen, AWS), occupation du sol ESA WorldCover 2021 (CC BY 4.0).</p></details>
+</section>
+<aside id="fiche" hidden></aside>
+<section id="ema" role="dialog" aria-modal="true" aria-labelledby="eT" hidden>
+ <div class="et"><div><h2 id="eT"></h2><span>Émagramme AROME</span></div><button id="fermerE" aria-label="Fermer l’émagramme">×</button></div>
+ <div class="eh"><button id="hm" aria-label="Une heure plus tôt">◀</button><b id="eH"></b><button id="hp" aria-label="Une heure plus tard">▶</button></div>
+ <svg id="esvg" role="img" aria-label="Température, point de rosée, ascendance et vent selon l’altitude"></svg>
+ <p class="ek"><span class="k te"></span>Température <span class="k td"></span>Point de rosée <span class="k pa"></span>Air qui monte</p>
+ <label class="r ed"><span id="vDep"></span><input type="range" id="dep" step="50"></label>
+ <p id="eR" role="status"></p>
+</section>
+<section id="vol" hidden>
+ <div id="hud"></div>
+ <div id="dev"><p id="info" role="status"></p><p id="cap" hidden></p><ol id="liste"></ol>
+ <div id="cmd"><button id="g" aria-label="Tourner à gauche">◀ Gauche</button><button id="d" aria-label="Tourner à droite">Droite ▶</button><button id="vit">×1</button><button id="gps" aria-pressed="false">GPS</button></div></div>
+</section>
+<section id="regions" role="dialog" aria-modal="true" aria-labelledby="rT" hidden>
+ <div class="et"><h2 id="rT">Cartes hors réseau</h2><button id="rfin" aria-label="Fermer">×</button></div>
+ <p>Enregistrez en Wi-Fi les régions où vous volez. Ensuite, seule la météo demande du réseau : ouvrez votre décollage avant de partir pour garder la prévision du jour.</p>
+ <ul id="rl"></ul><p id="re" role="status"></p><p id="rp"></p>
+</section>
+<section id="chaine" role="dialog" aria-modal="true" aria-label="Choisir un endroit" hidden>
+ <div class="et"><h2>Choisir un décollage</h2><button id="cfin" aria-label="Fermer la carte">×</button></div>
+ <input id="q" type="search" autocomplete="off" placeholder="Nom du décollage ou commune" aria-label="Chercher un décollage"><div id="qr" hidden></div>
+ <div class="seg" id="cm" role="group" aria-label="Massif"></div><div id="cz"><div id="cc"><img id="cimg" src="data/chaine/carte.jpg" alt="Relief du massif"><div id="cpts"></div><b id="cici"></b></div></div>
+ <p>Points roses : décollages. Touchez-en un, ou n’importe quel endroit. Le relief en 3D couvre 24 km autour du point choisi et suit le vol.</p>
+</section>
+<div id="att">Chargement du relief…</div>
+<script src="vendor/three.min.js"></script><script src="modele.js"></script><script src="app.js"></script>
+</body></html>
