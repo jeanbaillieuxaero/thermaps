@@ -17,6 +17,8 @@ const fmtJ = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'short', 
 function local(j, h) { const u = Date.parse(j + 'T00:00Z') + h * 36e5, p = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', hour: 'numeric', day: 'numeric' }).formatToParts(u); const hl = +p.find(x => x.type === 'hour').value, hu = new Date(u).getUTCHours(); return new Date(u - ((hl - hu + 24) % 24) * 36e5); }
 const heureLoc = d => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d).split(':'); return +p[0] + p[1] / 60; };
 
+// Vue de vol pour le plein soleil : fond clair, thermiques sombres, peu d'informations mais très grosses
+const soleil = true;
 const S = { zone: 'louron', jour: null, mode: 'carte', sel: null }; let T, METEO, res, P;
 
 /* ---------- scène ---------- */
@@ -53,9 +55,9 @@ function poserRelief() {
   const N = 2 * n, tex = (d, m) => { const t = new THREE.DataTexture(d, N, N); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(8, rd.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; };
   for (const t of [U.teinte.value, U.forme.value, U.photo.value]) if (t) t.dispose(); U.avecPhoto.value = T.photo ? 1 : 0; U.photo.value = null; if (T.photo) { const t = U.photo.value = new THREE.CanvasTexture(T.photo); t.flipY = false; t.anisotropy = Math.min(8, rd.capabilities.getMaxAnisotropy()); } U.teinte.value = tex(new Uint8Array(N * N * 4)); U.forme.value = tex(formes()); cleTeinte = '';
   const mat = new THREE.MeshBasicMaterial();
-  mat.onBeforeCompile = m => { Object.assign(m.uniforms, U, { fumee: { value: fumee }, vol: matCol.uniforms.vol }); m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nattribute float jour;varying float haut;varying float loin;varying float lum;varying vec2 vu;').replace('#include <project_vertex>', '#include <project_vertex>\nhaut=position.y;loin=-mvPosition.z;lum=jour;vu=uv;');
+  mat.onBeforeCompile = m => { Object.assign(m.uniforms, U, { fumee: { value: fumee }, vol: matCol.uniforms.vol }); m.vertexShader = m.vertexShader.replace('#include <common>', '#include <common>\nattribute float jour;varying float haut;varying float loin;varying float lum;varying vec2 vu;varying vec3 lieu;').replace('#include <project_vertex>', '#include <project_vertex>\nlieu=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;haut=position.y;loin=-mvPosition.z;lum=jour;vu=uv;');
     m.fragmentShader = m.fragmentShader.replace('#include <common>', `#include <common>
-varying float haut;varying float loin;varying float lum;varying vec2 vu;uniform float vol,clair,ampl,avecPhoto,leger;uniform vec3 astre,chaud;uniform sampler2D teinte,forme,grain,photo,fumee;
+varying float haut;varying float loin;varying float lum;varying vec2 vu;uniform float vol,clair,ampl,avecPhoto,leger,soleil;varying vec3 lieu;uniform vec3 astre,chaud;uniform sampler2D teinte,forme,grain,photo,fumee;
 float courbe(float pas,float l){float x=haut/pas,d=fwidth(x);return (1.-smoothstep(l*.5,l*.5+1.,abs(fract(x-.5)-.5)/max(d,1e-5)))*(1.-smoothstep(.12,.4,d));}`)
       // La forme fine (pentes, crêtes et creux) est dans une texture à 37,5 m : l'éclairage est calculé pixel par pixel. Un éclairage fixe de nord-ouest complète le soleil pour que crêtes et vallons se lisent même à midi ou à l'ombre
       .replace('#include <map_fragment>', `vec4 f=texture2D(forme,vu);vec2 p=(f.xy*255.-128.)/42.*ampl;float g=sqrt(1.+dot(p,p));
@@ -65,7 +67,9 @@ vec4 te=texture2D(teinte,vu);if(avecPhoto>.5){vec3 ph=pow(texture2D(photo,vu).rg
 float pres=(1.-smoothstep(6.,45.,loin))*(1.-leger);if(avecPhoto>.5){if(pres>.002){vec2 o=p*.004;float m=texture2D(fumee,vu*61.+o).r*.45+texture2D(fumee,vu.yx*149.-o).r*.35+texture2D(fumee,vu*23.).r*.2;te.rgb*=1.+(m-.45)*1.15*pres;}vec3 net=te.rgb-pow(texture2D(photo,vu,2.).rgb,vec3(.66))*1.05;te.rgb+=net*.45*(1.-te.a);}float gr=mix(1.,texture2D(grain,vu*24.).r*texture2D(grain,vu*91.).r*1.3,mix(.16,.5,pres));
 vec3 k=clamp(te.rgb*(vec3(.86,.95,1.1)*max(.16,amb)+chaud*dir*clair*mix(.68,.62,vol))*1.14,0.,1.);
 diffuseColor.rgb=k*k*gr;
-float c=vol>.5?max(courbe(1.,.6)*.14*(1.-smoothstep(30.,60.,loin)),courbe(5.,1.2)*.28*(1.-smoothstep(70.,130.,loin))):max(courbe(1.,.5)*.12*(1.-smoothstep(120.,200.,loin)),courbe(5.,1.)*.2);diffuseColor.rgb*=1.-c;`); };
+if(soleil>.5){float gl=dot(te.rgb,vec3(.3,.55,.15));vec3 pal=mix(vec3(gl),te.rgb,.55);pal=.66+.42*(pal-.35);float om=clamp(.5+rel*1.5+gros*.55+fin*.5,0.,1.);vec3 q=clamp(pal,0.,1.)*mix(.64,1.16,om);
+float fa=abs(dot(normalize(vec3(-p.x,1.,-p.y)),normalize(lieu)));q=mix(q,vec3(.05),(1.-smoothstep(.02,.13,fa))*.85*(1.-smoothstep(90.,170.,loin)));q=clamp(q,0.,1.);diffuseColor.rgb=q*q;}
+float c=soleil>.5?0.:vol>.5?max(courbe(1.,.6)*.14*(1.-smoothstep(30.,60.,loin)),courbe(5.,1.2)*.28*(1.-smoothstep(70.,130.,loin))):max(courbe(1.,.5)*.12*(1.-smoothstep(120.,200.,loin)),courbe(5.,1.)*.2);diffuseColor.rgb*=1.-c;`); };
   sol = new THREE.Mesh(g, mat); monde.add(sol);
   const b = [], fond = (T.min - 250) / K, bord = []; for (let i = 0; i < n; i++) bord.push(i); for (let k = 1; k < n; k++) bord.push(k * n + n - 1); for (let i = n - 2; i >= 0; i--) bord.push((n - 1) * n + i); for (let k = n - 2; k >= 0; k--) bord.push(k * n);
   for (let a = 0; a < bord.length - 1; a++) { const A = bord[a] * 3, B = bord[a + 1] * 3, u = [pos[A], pos[A + 1], pos[A + 2]], v = [pos[B], pos[B + 1], pos[B + 2]], u0 = [u[0], fond, u[2]], v0 = [v[0], fond, v[2]]; b.push(...u, ...v, ...u0, ...v, ...v0, ...u0); }
@@ -76,7 +80,7 @@ const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[
 const TEINTE = { // [hiver, printemps, été, automne]
   10: [[.30, .33, .26], [.25, .40, .20], [.17, .34, .17], [.46, .36, .16]], 30: [[.62, .57, .40], [.45, .56, .31], [.54, .57, .36], [.62, .53, .33]],
   60: [[.60, .58, .55], [.60, .58, .55], [.63, .60, .56], [.60, .57, .53]], 50: [[.70, .62, .58], [.72, .63, .58], [.74, .64, .58], [.72, .62, .56]], 80: [[.22, .38, .50], [.20, .45, .56], [.16, .47, .60], [.20, .42, .54]] };
-const U = { leger: { value: 0 }, ampl: { value: 1 }, photo: { value: null }, avecPhoto: { value: 0 }, teinte: { value: null }, forme: { value: null }, grain: { value: grain }, astre: { value: new THREE.Vector3() }, chaud: { value: new THREE.Vector3() }, clair: { value: 1 } }; let cleTeinte = '';
+const U = { soleil: { value: 0 }, leger: { value: 0 }, ampl: { value: 1 }, photo: { value: null }, avecPhoto: { value: 0 }, teinte: { value: null }, forme: { value: null }, grain: { value: grain }, astre: { value: new THREE.Vector3() }, chaud: { value: new THREE.Vector3() }, clair: { value: 1 } }; let cleTeinte = '';
 // Pentes, relief fin (crêtes claires, ravins sombres) et relief large, à 37,5 m
 function formes() {
   const N = 2 * T.n, H = T.hf, o = new Uint8Array(N * N * 4), c = T.cell, a = Modele.flou(Float32Array.from(H), N, 2, 1), b = Modele.flou(Float32Array.from(H), N, 12, 1), t = T.pentes = new Float32Array(N * N);
@@ -107,66 +111,68 @@ function teinter() {
   U.astre.value.set(s.x, s.el > 0 ? s.y : -1, s.z); U.chaud.value.set(...chaud); U.clair.value = vu;
   const j = sol.geometry.attributes.jour; for (let p = 0; p < n * n; p++) j.array[p] = res.ombre[p] ? 255 : 0; j.needsUpdate = true;
   const vol = S.mode === 'vol', cle = [vol && !T.photo, res.mois.toFixed(2), Math.round(res.neige)].join(); if (cle !== cleTeinte) { cleTeinte = cle; peindre(pal, vol); }
-  const gris = clamp(1 - res.kt * 1.3, 0, 1); ciel.setRGB(...mix(mix([.93, .74, .60], [.56, .77, .92], jour), [.72, .77, .81], gris)); ciel.lerp(new THREE.Color(1, 1, 1), .28); ciel.convertSRGBToLinear(); sc.fog.color.copy(ciel); voute.material.uniforms.haut.value.setRGB(...mix(mix([.38, .46, .66], [.17, .42, .74], jour), [.58, .64, .70], gris)).convertSRGBToLinear(); voute.material.uniforms.astre.value.set(s.x, s.y, s.z); voute.material.uniforms.halo.value = s.el > 0 ? 1 - gris * .8 : 0; matCol.uniforms.astre.value.set(s.x, Math.max(.2, s.y), s.z).normalize();
+  const gris = clamp(1 - res.kt * 1.3, 0, 1); ciel.setRGB(...mix(mix([.93, .74, .60], [.56, .77, .92], jour), [.72, .77, .81], gris)); ciel.lerp(new THREE.Color(1, 1, 1), .28); ciel.convertSRGBToLinear(); sc.fog.color.copy(ciel); voute.material.uniforms.haut.value.setRGB(...mix(mix([.38, .46, .66], [.17, .42, .74], jour), [.58, .64, .70], gris)).convertSRGBToLinear(); voute.material.uniforms.astre.value.set(s.x, s.y, s.z); voute.material.uniforms.halo.value = s.el > 0 ? 1 - gris * .8 : 0; if (U.soleil.value) { ciel.setRGB(.93, .96, .98); sc.fog.color.copy(ciel); voute.material.uniforms.haut.value.setRGB(.62, .80, .93); voute.material.uniforms.halo.value = 0; }
+  matCol.uniforms.astre.value.set(s.x, Math.max(.2, s.y), s.z).normalize();
 }
 
-const couleur = v => { const E = [[1, .89, .36], [1, .62, .18], [.93, .24, .24], [.63, .08, .55]], x = clamp(v, 0, 2.999), i = x | 0; return mix(E[i], E[i + 1], x - i); };
+const couleur = v => { const E = U.soleil.value ? [[.62, .30, 0], [.68, .15, 0], [.62, 0, .12], [.36, 0, .34]] : [[1, .89, .36], [1, .62, .18], [.93, .24, .24], [.63, .08, .55]], x = clamp(v, 0, 2.999), i = x | 0; return mix(E[i], E[i + 1], x - i); };
 // Bruit doux et répétable, pour la matière des colonnes
 const fumee = (() => { const n = 128, D = new Uint8Array(n * n * 4), v = new Float32Array(n * n); for (const [m, w] of [[4, .5], [8, .3], [16, .2]]) { const g = Float32Array.from({ length: m * m }, Math.random), f = x => x * x * (3 - 2 * x); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const a = x / n * m, b = y / n * m, i = a | 0, j = b | 0, u = f(a - i), w1 = f(b - j), q = (c, d) => g[((j + d) % m) * m + (i + c) % m]; v[y * n + x] += w * ((q(0, 0) * (1 - u) + q(1, 0) * u) * (1 - w1) + (q(0, 1) * (1 - u) + q(1, 1) * u) * w1); } }
   for (let p = 0; p < n * n; p++) { D.fill(clamp((v[p] - .25) * 2, 0, 1) * 255, p * 4, p * 4 + 4); } const t = new THREE.DataTexture(D, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
 // Colonne d'air : dense au centre et fondue au bord comme une vraie masse d'air, éclairée par le soleil, avec un noyau plus vif où ça monte le plus
 const matCol = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, vol: { value: 0 }, fumee: { value: fumee }, astre: { value: new THREE.Vector3(0, 1, 0) } },
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { t: { value: 0 }, vol: { value: 0 }, fumee: { value: fumee }, soleil: U.soleil, astre: { value: new THREE.Vector3(0, 1, 0) } },
   // info : hauteur (m), angle, vitesse, accent (thermique devant soi) ; sur : point connu ou calcul seul ; coeur : 1 pour le noyau
   vertexShader: `attribute vec3 teinte;attribute vec4 info;attribute float sur,bout,coeur;varying float q,z,e,co,lum;uniform float vol,t;uniform vec3 astre;varying vec3 c;varying vec4 f;varying vec3 n,v;void main(){c=teinte;f=info;q=sur;e=bout;co=coeur;float d=length((modelViewMatrix*vec4(position,1.)).xyz);z=d;
     float a=info.y*6.2832,h=info.x;float bosse=.5*sin(a*3.+h*.013-t*info.z*.9)+.35*sin(a*2.-h*.021-t*info.z*1.3)+.3*sin(h*.011-t*info.z*.8);
     vec4 m=modelViewMatrix*vec4(position+normal*(mix(.9,clamp((d-12.)*.012,0.,.9),vol)*(1.-.6*coeur)+bosse*mix(.35,.22,vol)*(1.-.5*coeur)*smoothstep(0.,.15,bout)),1.);
     lum=dot(normal.xz,normalize(astre.xz+vec2(1e-4,0.)));n=normalize(normalMatrix*normal);v=normalize(-m.xyz);gl_Position=projectionMatrix*m;}`,
-  fragmentShader: `uniform float t,vol;uniform sampler2D fumee;varying float q,z,e,co,lum;varying vec3 c;varying vec4 f;varying vec3 n,v;void main(){
+  fragmentShader: `uniform float t,vol,soleil;uniform sampler2D fumee;varying float q,z,e,co,lum;varying vec3 c;varying vec4 f;varying vec3 n,v;void main(){
     float ep=abs(dot(normalize(n),normalize(v)));float u=f.y;float h=f.x;
     float b1=texture2D(fumee,vec2(u+h/2600.,h/1000.-t*f.z*.05)).r,b2=texture2D(fumee,vec2(u*2.-h/1400.,h/520.-t*f.z*.10)).r;float b=b1*.62+b2*.38;
     float dens=smoothstep(.02,.85,ep)*(.35+1.1*b);dens*=smoothstep(0.,.05,e)*(1.-smoothstep(.86,1.,e)*.75);if(!gl_FrontFacing)dens*=.45;
     vec3 k=c*(.74+.42*lum)*(.72+.5*b);k=mix(k,vec3(1.,.93,.84),smoothstep(.5,1.,b)*(.22+.2*max(0.,lum)));k*=mix(.82,1.,smoothstep(0.,.5,e));
     float a=dens*mix(.3,.7,co)*min(1.,q);
     if(vol>.5){float plein=mix(.2,.5,co),pale=mix(.13,.2,co);a=dens*max(mix(pale*min(1.,q*1.2),plein,f.w),0.)*mix(1.,.8,step(q,.8));a*=1.-smoothstep(60.,85.,z);a*=smoothstep(.5,2.5,z);}
-    gl_FragColor=vec4(k,clamp(a,0.,.93));\n#include <colorspace_fragment>\n}` });
+    if(soleil>.5){float tr=1.-smoothstep(.10,.34,ep);k=mix(c*(.75+.35*lum),vec3(.02,0.,.01),tr*(1.-co));a=f.w*mix(mix(.82,.97,tr),.0,co)*smoothstep(0.,.03,e)*(gl_FrontFacing?1.:.0)*smoothstep(.5,2.5,z);}
+    gl_FragColor=vec4(k,clamp(a,0.,.96));\n#include <colorspace_fragment>\n}` });
 // Volutes : boules d'air éclairées par le soleil qui montent en tournant et s'élargissent ; ce sont elles qui donnent le volume
-const matVolutes = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: matCol.uniforms.t, vol: matCol.uniforms.vol, astre: matCol.uniforms.astre, fumee: matCol.uniforms.fumee, px: { value: 800 } },
-  vertexShader: `attribute vec3 p1,p2,teinte;attribute vec4 g;attribute float acc;uniform float t,vol,px;uniform vec3 astre;varying float a,al;varying vec3 c,l;varying vec2 o;void main(){float e=fract(g.y+t*g.z),w=g.y*61.+e*9.;
-    vec3 p=position*(2.*(e-.5)*(e-1.))+p1*(4.*e*(1.-e))+p2*(2.*e*(e-.5));float x=fract(g.y*7.3),r=g.x*(.5+.5*smoothstep(0.,.6,e));vec2 ec=vec2(cos(w),sin(w))*sqrt(x);p.xz+=ec*r*.72;
+const matVolutes = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: matCol.uniforms.t, vol: matCol.uniforms.vol, astre: matCol.uniforms.astre, soleil: U.soleil, fumee: matCol.uniforms.fumee, px: { value: 800 } },
+  vertexShader: `attribute vec3 p1,p2,p3,teinte;attribute vec4 g;attribute float acc;uniform float t,vol,px,soleil;uniform vec3 astre;varying float a,al;varying vec3 c,l;varying vec2 o;void main(){float e=fract(g.y+t*g.z),w=g.y*61.+e*9.;
+    float x1=e-1./3.,x2=e-2./3.,x3=e-1.;vec3 p=position*(-4.5*x1*x2*x3)+p1*(13.5*e*x2*x3)+p2*(-13.5*e*x1*x3)+p3*(4.5*e*x1*x2);float x=fract(g.y*7.3),r=g.x*(.5+.5*smoothstep(0.,.6,e));vec2 ec=vec2(cos(w),sin(w))*sqrt(x);p.xz+=ec*r*.72;
     vec4 m=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;float d=-m.z;gl_PointSize=clamp(px*projectionMatrix[1][1]*r*mix(1.5,2.6,fract(g.y*3.7))*mix(1.5,1.,vol)/d,2.,420.);c=teinte;al=dot(ec,normalize(astre.xz+vec2(1e-4,0.)));
     l=normalize((viewMatrix*vec4(normalize(astre+vec3(0.,.35,0.)),0.)).xyz);o=vec2(fract(g.y*5.1),fract(g.y*9.7));
-    a=smoothstep(0.,.07,e)*(1.-smoothstep(.82,1.,e))*mix(.42*g.w,max(acc*.55,.05*g.w)*smoothstep(1.2,4.,d)*(1.-smoothstep(60.,85.,d)),vol);}`,
+    a=smoothstep(0.,.07,e)*(1.-smoothstep(.82,1.,e))*mix(.42*g.w,max(acc*mix(.55,.8,soleil),.05*g.w*(1.-soleil))*smoothstep(1.2,4.,d)*(1.-smoothstep(60.,85.,d)),vol);}`,
   fragmentShader: `uniform sampler2D fumee;varying float a,al;varying vec3 c,l;varying vec2 o;void main(){vec2 q=gl_PointCoord*2.-1.;q.y=-q.y;float b=texture2D(fumee,gl_PointCoord*.42+o).r;float r=length(q)*(1.22-.42*b);if(r>1.)discard;
     vec3 n=normalize(vec3(q+(b-.5)*.5,sqrt(max(0.,1.-r*r))+.15));float lu=dot(n,l);vec3 k=c*(.58+.6*max(0.,lu)+.14*lu+.32*al)+vec3(1.,.88,.74)*max(0.,lu)*max(0.,.35+al)*.20;
     gl_FragColor=vec4(k,a*(1.-smoothstep(.36,1.,r))*(.45+.8*b));\n#include <colorspace_fragment>\n}` });
 // Poussières emportées par l'ascendance : elles montent en spirale et rendent le volume et la dérive visibles
 const matGrains = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: matCol.uniforms.t, vol: matCol.uniforms.vol, px: { value: 800 } },
-  vertexShader: `attribute vec3 p1,p2;attribute vec4 g;attribute float acc;uniform float t,vol,px;varying float a;void main(){float e=fract(g.y+t*g.z),w=g.y*97.+e*g.x*0.+e*16.;
-    vec3 p=position*(2.*(e-.5)*(e-1.))+p1*(4.*e*(1.-e))+p2*(2.*e*(e-.5));float r=g.x*(.25+.75*fract(g.y*7.3))*(.45+.55*smoothstep(0.,.5,e));p.xz+=vec2(cos(w),sin(w))*r;
+  vertexShader: `attribute vec3 p1,p2,p3;attribute vec4 g;attribute float acc;uniform float t,vol,px;varying float a;void main(){float e=fract(g.y+t*g.z),w=g.y*97.+e*g.x*0.+e*16.;
+    float x1=e-1./3.,x2=e-2./3.,x3=e-1.;vec3 p=position*(-4.5*x1*x2*x3)+p1*(13.5*e*x2*x3)+p2*(-13.5*e*x1*x3)+p3*(4.5*e*x1*x2);float r=g.x*(.25+.75*fract(g.y*7.3))*(.45+.55*smoothstep(0.,.5,e));p.xz+=vec2(cos(w),sin(w))*r;
     vec4 m=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*m;float d=-m.z;gl_PointSize=clamp(px*mix(.55,.16,vol)/d,1.5,9.);a=smoothstep(0.,.1,e)*(1.-smoothstep(.85,1.,e))*mix(.55,acc*smoothstep(.4,2.,d)*(1.-smoothstep(45.,70.,d)),vol)*g.w;}`,
   fragmentShader: `varying float a;void main(){float r=length(gl_PointCoord-.5);float k=a*(1.-smoothstep(.15,.5,r));if(k<.02)discard;gl_FragColor=vec4(1.,.96,.88,k);\n#include <colorspace_fragment>\n}` });
 function poserThermiques() {
   for (const o of [col, nuages, plan, marques, grains, volutes]) if (o) { monde.remove(o); o.geometry.dispose(); } col = nuages = plan = marques = grains = volutes = null;
-  const pos = [], nor = [], te = [], inf = [], su = [], bo = [], co = [], idx = [], pn = [], cn = [], pm = [], cm = [], gp = [[], [], [], []], vp = [[], [], [], [], []], NV = 64, NA = 24;
+  const pos = [], nor = [], te = [], inf = [], su = [], bo = [], co = [], idx = [], pn = [], cn = [], pm = [], cm = [], gp = [[], [], [], [], [], []], vp = [[], [], [], [], [], []], NV = 64, NA = 24;
   res.th.forEach((t, j) => {
     const c = couleur(t.vario).map(x => Math.pow(x, 2.2)); t.debut = pos.length / 3;
     for (const [M, k, coeur] of [[18, 1, 0], [10, .42, 1]]) { const base = pos.length / 3; // enveloppe puis noyau
       for (let a = 0; a <= NA; a++) { const f = a / NA * 12, i0 = Math.min(11, f | 0), u = f - i0, [x, y, z, r0, , el, an] = t.axe[i0].map((v, i) => i === 6 ? v : v + (t.axe[i0 + 1][i] - v) * u), r = r0 * k;
         for (let i = 0; i <= M; i++) { const q = i / M * 2 * Math.PI, L = Math.cos(q) * r * el, l = Math.sin(q) * r, dx = L * Math.cos(an) - l * Math.sin(an), dz = L * Math.sin(an) + l * Math.cos(an), g = Math.hypot(dx, dz) || 1; pos.push((x + dx) / K, y / K, (z + dz) / K); nor.push(dx / g, 0, dz / g); te.push(...c); su.push(t.kk7 ? 1.1 : .5); bo.push(a / NA); co.push(coeur); inf.push(y - t.sol + j * 71, i / M, .6 + t.vario * .5, 0); if (a < NA && i < M) { const p = base + a * (M + 1) + i; idx.push(p, p + M + 1, p + 1, p + 1, p + M + 1, p + M + 2); } } } }
     t.nb = pos.length / 3 - t.debut; t.g0 = gp[3].length / 4;
-    for (let i = 0; i < 26; i++) { for (const [q, l] of [[0, 0], [1, 6], [2, 12]]) gp[q].push(t.axe[l][0] / K, t.axe[l][1] / K, t.axe[l][2] / K); gp[3].push(t.rayon / K * .9, (i * .618 + j * .137) % 1, (.6 + t.vario * .5) * 60 / Math.max(300, t.plafond - t.sol) * .35, t.kk7 ? 1 : .7); }
-    for (let i = 0; i < NV; i++) { for (const [q, l] of [[0, 0], [1, 6], [2, 12]]) vp[q].push(t.axe[l][0] / K, t.axe[l][1] / K, t.axe[l][2] / K); vp[3].push(t.axe[8][3] / K, (i / NV + j * .137) % 1, (.6 + t.vario * .5) * 40 / Math.max(300, t.plafond - t.sol) * .35, t.kk7 ? 1 : .6); vp[4].push(...c); }
+    for (let i = 0; i < 26; i++) { for (const [q, l] of [[0, 0], [1, 4], [2, 8], [5, 12]]) gp[q].push(t.axe[l][0] / K, t.axe[l][1] / K, t.axe[l][2] / K); gp[3].push(t.rayon / K * .9, (i * .618 + j * .137) % 1, (.6 + t.vario * .5) * 60 / Math.max(300, t.plafond - t.sol) * .35, t.kk7 ? 1 : .7); }
+    for (let i = 0; i < NV; i++) { for (const [q, l] of [[0, 0], [1, 4], [2, 8], [5, 12]]) vp[q].push(t.axe[l][0] / K, t.axe[l][1] / K, t.axe[l][2] / K); vp[3].push(t.axe[8][3] / K, (i / NV + j * .137) % 1, (.6 + t.vario * .5) * 40 / Math.max(300, t.plafond - t.sol) * .35, t.kk7 ? 1 : .6); vp[4].push(...c); }
     pm.push(t.x / K, t.sol / K + .25, t.z / K); cm.push(...c);
     if (t.nuage) { const [x, y, z] = t.axe[12]; for (let i = 0; i < 22; i++) { const a = i * 2.4, r = t.rayon * 1.5 * Math.sqrt(i / 22), h = (1 - i / 24) * 260 * ((i * .618) % 1); pn.push((x + Math.cos(a) * r) / K, (y + 50 + h) / K, (z + Math.sin(a) * r) / K); const b = .62 + .38 * clamp(h / 150, 0, 1); cn.push(b * .97, b * .98, b); } }
   });
   if (!res.th.length) return;
   const g = new THREE.BufferGeometry(), at = (g, n, a, k) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); at(g, 'position', pos, 3); at(g, 'normal', nor, 3); at(g, 'teinte', te, 3); at(g, 'info', inf, 4); at(g, 'sur', su, 1); at(g, 'bout', bo, 1); at(g, 'coeur', co, 1); g.setIndex(idx); col = new THREE.Mesh(g, matCol); col.frustumCulled = false; col.renderOrder = 2; monde.add(col);
   const gm = new THREE.BufferGeometry(); at(gm, 'position', pm, 3); at(gm, 'color', cm, 3); marques = new THREE.Points(gm, new THREE.PointsMaterial({ size: 2.2, vertexColors: true, map: bouffee, transparent: true, depthWrite: false, opacity: .8 })); marques.renderOrder = 1;
-  const gg = new THREE.BufferGeometry(); at(gg, 'position', gp[0], 3); at(gg, 'p1', gp[1], 3); at(gg, 'p2', gp[2], 3); at(gg, 'g', gp[3], 4); at(gg, 'acc', new Array(gp[3].length / 4).fill(0), 1); grains = new THREE.Points(gg, matGrains); grains.frustumCulled = false; grains.renderOrder = 3; monde.add(grains);
-  const gv = new THREE.BufferGeometry(); at(gv, 'position', vp[0], 3); at(gv, 'p1', vp[1], 3); at(gv, 'p2', vp[2], 3); at(gv, 'g', vp[3], 4); at(gv, 'teinte', vp[4], 3); at(gv, 'acc', new Array(vp[3].length / 4).fill(0), 1); volutes = new THREE.Points(gv, matVolutes); volutes.frustumCulled = false; volutes.renderOrder = 3; monde.add(volutes); monde.add(marques);
+  const gg = new THREE.BufferGeometry(); at(gg, 'position', gp[0], 3); at(gg, 'p1', gp[1], 3); at(gg, 'p2', gp[2], 3); at(gg, 'p3', gp[5], 3); at(gg, 'g', gp[3], 4); at(gg, 'acc', new Array(gp[3].length / 4).fill(0), 1); grains = new THREE.Points(gg, matGrains); grains.frustumCulled = false; grains.renderOrder = 3; monde.add(grains);
+  const gv = new THREE.BufferGeometry(); at(gv, 'position', vp[0], 3); at(gv, 'p1', vp[1], 3); at(gv, 'p2', vp[2], 3); at(gv, 'p3', vp[5], 3); at(gv, 'g', vp[3], 4); at(gv, 'teinte', vp[4], 3); at(gv, 'acc', new Array(vp[3].length / 4).fill(0), 1); volutes = new THREE.Points(gv, matVolutes); volutes.frustumCulled = false; volutes.renderOrder = 3; monde.add(volutes); marques.visible = !U.soleil.value; monde.add(marques);
   if (pn.length) { const gn = new THREE.BufferGeometry(); at(gn, 'position', pn, 3); at(gn, 'color', cn, 3); nuages = new THREE.Points(gn, new THREE.PointsMaterial({ map: bouffee, vertexColors: true, size: 3.4, transparent: true, depthWrite: false, opacity: .7 })); nuages.renderOrder = 3; monde.add(nuages); }
-  const L = T.n * T.cell / K; plan = new THREE.GridHelper(L, 24, 0x14283a, 0x14283a); plan.position.y = res.plafond / K; plan.material.transparent = true; plan.material.opacity = S.mode === 'vol' ? .1 : .22; plan.material.depthWrite = false; monde.add(plan);
+  const L = T.n * T.cell / K; plan = new THREE.GridHelper(L, 24, 0x14283a, 0x14283a); plan.position.y = res.plafond / K; plan.material.transparent = true; plan.material.opacity = S.mode === 'vol' ? .1 : .22; plan.material.depthWrite = false; plan.visible = !U.soleil.value; monde.add(plan);
 }
 
 /* ---------- pilote ---------- */
@@ -228,7 +234,7 @@ $('gps').onclick = () => {
 };
 function maintenant() { const j = fmtC.format(new Date()), h = heureLoc(new Date()); if (joursDispo().includes(j)) S.jour = j; else { S.jour = null; $('mois').value = new Date().getMonth(); } $('heure').value = clamp(h, 8, 20); chips(); recalc(); }
 setInterval(() => { if (gps !== null) { maintenant(); actualiser(S.zone); } }, 3e5);
-const boutons = () => { for (const b of ['g', 'd', 'vit']) $(b).hidden = gps !== null; };
+const boutons = () => { document.body.classList.toggle('gps', gps !== null); for (const b of ['g', 'd', 'vit']) $(b).hidden = gps !== null; };
 const heberge = window.top === window, web = !natif && heberge && isSecureContext && !!navigator.serviceWorker && !/claude/.test(location.hostname); $('gps').hidden = !heberge; // GPS bloqué dans une page intégrée
 const info = t => { $('info').textContent = t; $('info').hidden = !t; };
 
@@ -360,7 +366,7 @@ const versXY = (la, lo) => [(lo - IX.lon0) / (IX.nx * IX.s * IX.dlo) * 100, (IX.
 $('cimg').onclick = e => { const r = $('cimg').getBoundingClientRect(), lo = IX.lon0 + (e.clientX - r.left) / r.width * IX.nx * IX.s * IX.dlo, la = IX.lat1 - (e.clientY - r.top) / r.height * IX.ny * IX.s * IX.dla; const px = r.width / (IX.nx * IX.s * IX.dlo * 111.32 * Math.cos(la * R)); let b = null, m = 18 / px; for (const d of DECOS) { const k = loin(d, la, lo); if (k < m) { m = k; b = d; } } if (b) return allerDeco(b); $('chaine').hidden = true; if (gps !== null) arretGps(); charger(`p${la.toFixed(2)},${lo.toFixed(2)}`, la, lo).catch(echec); };
 $('amp').onclick = () => { reel = !reel; try { localStorage.setItem('reel', reel ? '1' : '0'); } catch { } const a = E; viserAmpli(true); o.y *= E / a; };
 $('cfin').onclick = () => { $('chaine').hidden = true; };
-function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = entrees.visible = false; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) plan.material.opacity = v ? .1 : .22; } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation : dirigez la voile, ou activez le GPS.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
+function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = false; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); voile.visible = v && !so; } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation. Touchez GPS pour voler.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
 $('mVol').onclick = () => mode('vol'); $('mCarte').onclick = () => mode('carte');
 $('zone').onclick = () => { $('q').value = ''; chercher(); carteChaine(); }; let tr; for (const i of ['heure', 'mois']) $(i).oninput = () => { cancelAnimationFrame(tr); tr = requestAnimationFrame(recalc); };
 for (const [b, s] of [['g', -1], ['d', 1]]) { $(b).onpointerdown = e => { barre = s; $(b).setPointerCapture(e.pointerId); }; $(b).onpointerup = $(b).onpointercancel = () => barre = 0; $(b).oncontextmenu = e => e.preventDefault(); $(b).onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') barre = s; }; $(b).onkeyup = () => barre = 0; }
@@ -419,7 +425,7 @@ function toucher(mx, my) {
   $('fiche').innerHTML = `<button aria-label="Fermer">×</button><h2>+${nf(t.vario, 1)} m/s attendus</h2><dl><dt>Déclenchement</dt><dd>${nf(Math.round(t.sol / 10) * 10)} m, ${/crête|fond/.test(t.face) ? t.face : 'face ' + t.face}</dd><dt>Plafond</dt><dd>${nf(Math.round(t.plafond / 50) * 50)} m</dd><dt>Dérive au sommet</dt><dd>${nf(Math.round(t.derive / 50) * 50)} m</dd><dt>Largeur maximale</dt><dd>${nf(Math.round(t.rayon * 2 / 10) * 10)} m</dd><dt>Cumulus</dt><dd>${t.nuage ? 'probable' : 'non, thermique bleu'}</dd><dt>Vols réels (kk7)</dt><dd>${t.kk7 ? `${t.kk7} % à moins de 100 m` : 'pas de point connu ici'}</dd></dl>`;
   $('fiche').firstChild.onclick = () => { $('fiche').hidden = true; S.sel = null; };
 }
-function taille() { const w = innerWidth, h = innerHeight; rd.setSize(w, h, false); cam.aspect = w / h; cam.fov = S.mode === 'vol' ? (w < h ? 72 : 55) : 45; const el = S.mode === 'vol' ? $('dev') : $('bas'), b = w < 900 ? Math.min(el.offsetHeight, h * .55) : 0; cam.setViewOffset(w, h, 0, b * (S.mode === 'vol' ? .62 : .42), w, h); cam.updateProjectionMatrix(); matVolutes.uniforms.px.value = matGrains.uniforms.px.value = h * rd.getPixelRatio() / 2; }
+function taille() { const w = innerWidth, h = innerHeight; document.body.style.setProperty('--hb', $('dev').offsetHeight + 'px'); rd.setSize(w, h, false); cam.aspect = w / h; cam.fov = S.mode === 'vol' ? (w < h ? 72 : 55) : 45; const el = S.mode === 'vol' ? $('dev') : $('bas'), b = w < 900 ? Math.min(el.offsetHeight, h * .55) : 0; const cote = S.mode === 'vol' && h <= 520 && w > h; cam.setViewOffset(w, h, cote ? w * .23 : 0, cote ? 0 : b * (S.mode === 'vol' ? .62 : .42), w, h); cam.updateProjectionMatrix(); matVolutes.uniforms.px.value = matGrains.uniforms.px.value = h * rd.getPixelRatio() / 2; }
 addEventListener('resize', taille); { const ro = new ResizeObserver(taille); ro.observe($('bas')); ro.observe($('dev')); } 
 
 /* ---------- vue de vol ---------- */
@@ -452,27 +458,34 @@ function majChoix() {
     const mot = ici ? 'vous y êtes' : d.etat === 'bas' ? (d.libre < 30 && d.arrivee > s.t.sol + 60 ? 'relief sur le trajet' : 'trop bas pour l’atteindre') : d.etat === 'haut' ? 'vous arrivez au plafond' : `arrivée ${nf(la)} m${d.etat === 'juste' ? ', c’est juste' : ''}`;
     b.setAttribute('aria-pressed', sel); b.className = !ici && (d.etat === 'bas' || d.etat === 'juste') ? 'al' : '';
     b.innerHTML = `<i style="background:${c};color:${ct}">${LET[i]}</i><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2 L24 26 L15 20 L6 26Z" fill="currentColor" transform="rotate(${d.ecart.toFixed(0)} 15 15)"/></svg><span><b>${nf(d.dist / 1000, 1)} km</b> <em>${mot}</em><small>${s.relais ? `puis ${s.relais}${s.plus ? ' ou plus' : ''} à portée` : s.relais === null ? 'suite pas encore calculée' : 'rien à portée ensuite'}, ${s.t.kk7 ? 'point connu' : 'calcul seul'}</small></span><strong>+${nf(s.t.vario, 1)}<small>m/s</small></strong>`;
-    e.innerHTML = `<b style="background:${c};color:${ct}">${LET[i]}</b>+${nf(s.t.vario, 1)}`; e.className = sel ? 'ch un' : 'ch'; e.l = 0; e.d = d; if (e.parentNode !== $('lab')) $('lab').append(e);
+    if (U.soleil.value) { const g = Math.round(d.ecart / 5) * 5, et = ici ? 'vous y êtes' : d.etat === 'bas' ? 'trop bas' : `${nf(Math.round(d.sous / 10) * 10)} m/sol`; b.parentNode.style.order = Math.round(d.ecart); b.className = d.etat === 'bas' ? 'bas' : d.etat === 'juste' ? 'ju' : 'ok';
+      b.innerHTML = `<svg viewBox="0 0 30 30" aria-hidden="true"><path d="M15 1 L26 28 L15 21 L4 28Z" fill="currentColor" transform="rotate(${d.ecart.toFixed(0)} 15 15)"/></svg><strong>+${nf(s.t.vario, 1)}</strong><span>${nf(d.dist / 1000, 1)} km</span><em>${ici || d.etat === 'bas' ? '' : `<small>${d.etat === 'juste' ? 'juste, arrivée à' : 'arrivée à'}</small>`}${et}</em><i>${LET[i]}</i>`; b.setAttribute('aria-label', `${LET[i]}, plus ${nf(s.t.vario, 1)} mètres par seconde, à ${nf(d.dist / 1000, 1)} kilomètres, ${Math.abs(g)} degrés à ${g < 0 ? 'gauche' : 'droite'}, ${et}`); }
+    e.innerHTML = `<b style="background:${c};color:${ct}">${LET[i]}</b>+${nf(s.t.vario, 1)}`; if (U.soleil.value) e.innerHTML = `<b>${LET[i]}</b>`; e.className = sel ? 'ch un' : 'ch'; e.l = 0; e.d = d; if (e.parentNode !== $('lab')) $('lab').append(e);
     if (!ici && d.etat !== 'bas') E.set([d.x / K, d.arrivee / K, d.z / K], 3 * ne++);
   });
   entG.setDrawRange(0, ne); entG.attributes.position.needsUpdate = true;
   const n = slots.filter(Boolean).length, pr = n ? null : res.th.map(t => Modele.atteindre(res, T, P, t)).sort((a, b) => a.dist - b.dist)[0];
   vide.hidden = n > 0 && (vuAide || n < 2); vide.textContent = n ? 'Touchez A, B ou C pour en faire votre cible.' : !res.th.length ? 'Pas de thermique exploitable à cette heure.' : pr.dist < 300 ? 'Vous êtes dans un thermique, aucun autre à portée devant vous.' : `Aucun thermique à portée devant vous. Le plus proche est à ${nf(pr.dist / 1000, 1)} km.`;
-  const ac = col?.geometry.attributes.info; if (ac) { for (const t of res.th) { const i = slots.findIndex(s => s?.t === t), v = i >= 0 ? (cible === null || cible === i ? 1 : .6) : devL.some(d => d.t === t) ? .22 : 0; for (let k = t.debut; k < t.debut + t.nb; k++) ac.array[k * 4 + 3] = v; const gr = grains.geometry.attributes.acc; gr.array.fill(v, t.g0, t.g0 + 26); gr.needsUpdate = true; } ac.needsUpdate = true; const va = volutes.geometry.attributes.acc; for (let j = 0, N = va.count / res.th.length; j < res.th.length; j++) va.array.fill(ac.array[res.th[j].debut * 4 + 3], j * N, j * N + N); va.needsUpdate = true; }
+  const ac = col?.geometry.attributes.info; if (ac) { for (const t of res.th) { const i = slots.findIndex(s => s?.t === t), v = i >= 0 ? (cible === null || cible === i ? 1 : .6) : !U.soleil.value && devL.some(d => d.t === t) ? .22 : 0; for (let k = t.debut; k < t.debut + t.nb; k++) ac.array[k * 4 + 3] = v; const gr = grains.geometry.attributes.acc; gr.array.fill(v, t.g0, t.g0 + 26); gr.needsUpdate = true; } ac.needsUpdate = true; const va = volutes.geometry.attributes.acc; for (let j = 0, N = va.count / res.th.length; j < res.th.length; j++) va.array.fill(ac.array[res.th[j].debut * 4 + 3], j * N, j * N + N); va.needsUpdate = true; }
 }
 // Ruban du pilote à la cible, le long de la descente prévue
+const bordG = viseG.clone(), bord = new THREE.Mesh(bordG, vise.material.clone()); bord.frustumCulled = false; bord.visible = false; bord.renderOrder = 4; bord.material.opacity = 1; monde.add(bord); vise.renderOrder = 5;
 function tracerCible() {
-  const d = cible !== null && slots[cible]?.d; vise.visible = !!d && d.dist > 300; entrees.visible = true; if (!vise.visible) return; vise.material.color.set(d.etat === 'bas' ? 0xb3261e : 0x14283a);
-  const A = viseG.attributes.position.array, dx = d.x - P.x, dz = d.z - P.z, l = Math.hypot(dx, dz), y = f => (P.alt + (d.arrivee - P.alt) * f) / K - .03; let k = 0;
-  for (let i = 0; i < 41; i++) { const f = i / 41, g = f + .6 / 41, w = q => .006 + q * l / K * .0035, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
-  viseG.attributes.position.needsUpdate = true;
+  const d = cible !== null && slots[cible]?.d; vise.visible = !!d && d.dist > 300; entrees.visible = !U.soleil.value; bord.visible = vise.visible && !!U.soleil.value; if (!vise.visible) return; vise.material.color.set(U.soleil.value ? 0xffffff : d.etat === 'bas' ? 0xb3261e : 0x14283a); bord.material.color.set(0);
+  if (bord.visible) ruban(d, bordG, 4.6, .03, 0); ruban(d, viseG, U.soleil.value ? 2.6 : 1, 0, .6);
+}
+function ruban(d, G, gr, bas, trou) {
+  const A = G.attributes.position.array, dx = d.x - P.x, dz = d.z - P.z, l = Math.hypot(dx, dz), y = f => (P.alt + (d.arrivee - P.alt) * f) / K - .03 - bas * .1; let k = 0;
+  for (let i = 0; i < 41; i++) { const f = i / 41, g = f + (trou || 1) / 41, w = q => (.006 + q * l / K * .0035) * gr, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
+  G.attributes.position.needsUpdate = true;
 }
 function hud() {
   const as = P.alt - T.alt(P.x, P.z), b = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
   $('hud').innerHTML = b((P.vs >= 0 ? '+' : '−') + nf(Math.abs(P.vs), 1), 'vario, m/s') + b(nf(P.alt) + ' m', nf(Math.max(0, as)) + ' m/sol') + b(res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun', 'plafond du jour');
+  if (U.soleil.value) { const reste = res.plafond - P.alt, m = P.vs >= .1; $('hud').innerHTML = `<div class="va${m ? ' m' : ''}"><b>${m ? '+' : '−'}${nf(Math.abs(P.vs), 1)}</b></div><div><b>${nf(P.alt)}</b><span>altitude, m</span></div><div><b>${!res.plafond ? 'aucun' : reste > 50 ? '+' + nf(Math.round(reste / 10) * 10) : '0'}</b><span>jusqu’au plafond</span></div>`; }
   devL = Modele.devant(res, P);
   majChoix();
-  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, 5);
+  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, U.soleil.value ? 2 : 5);
   for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${o.nom ? o.nom + ' ' : ''}${nf(o.y)}${o.nom ? '' : ' m'}`; e.p = { x: o.x, y: o.h, z: o.z }; return e; }));
   // Trajectoire à finesse 8, vent compris, jusqu'au sol
   const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = 8 * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
@@ -501,8 +514,8 @@ function image(t) {
     if (t - tHud > 400) { tHud = t; hud(); } tracerCible();
   } else { cam.near = 1; cam.position.set(o.x + Math.sin(o.a) * Math.cos(o.e) * o.d, o.y + Math.sin(o.e) * o.d, o.z + Math.cos(o.a) * Math.cos(o.e) * o.d); const g = T.alt(cam.position.x * K, cam.position.z * K) / K * E + 2; if (cam.position.y < g) cam.position.y = g; cam.lookAt(o.x, o.y, o.z); cam.updateProjectionMatrix(); }
   voute.position.copy(cam.position); voute.scale.setScalar(cam.far * .5); cam.updateMatrixWorld(); if (S.mode === 'vol') { const vus = []; for (const e of $('lab').children) {
-      const q = e.p ? [e.p.x, e.p.y, e.p.z] : e.d.t.axe[12]; let [x, y, w] = ecran(q[0], q[1], q[2]); const l = e.l || (e.l = e.offsetWidth), h = e.classList.contains('un') ? 36 : 28;
-      let ok = w < 1 && x > 0 && x < innerWidth; if (e.d && !ok) { ok = true; x = e.d.ecart < 0 ? 0 : innerWidth; y = 190; } if (e.d) e.dataset.b = w < 1 && x > 0 && x < innerWidth ? '' : e.d.ecart < 0 ? 'g' : 'd'; if (e.p && ok) { const c = cam.position; for (let i = 1; i < 12 && ok; i++) { const f = i / 13; if (T.alt((c.x + (q[0] / K - c.x) * f) * K, (c.z + (q[2] / K - c.z) * f) * K) > (c.y / E + (q[1] / K - c.y / E) * f) * K + 25) ok = false; } }
+      const q = e.p ? [e.p.x, e.p.y, e.p.z] : e.d.t.axe[12]; let [x, y, w] = ecran(q[0], q[1], q[2]); if (e.d && U.soleil.value) for (let k = 11; k > 2 && !(w < 1 && x > 34 && x < innerWidth - 34 && y > 150); k--) [x, y, w] = ecran(...e.d.t.axe[k]); const l = e.l || (e.l = e.offsetWidth), h = e.classList.contains('un') ? 36 : 28;
+      let ok = w < 1 && x > 0 && x < innerWidth; if (e.d && !ok && !U.soleil.value) { ok = true; x = e.d.ecart < 0 ? 0 : innerWidth; y = 190; } if (e.d) e.dataset.b = w < 1 && x > 0 && x < innerWidth ? '' : e.d.ecart < 0 ? 'g' : 'd'; if (e.p && ok) { const c = cam.position; for (let i = 1; i < 12 && ok; i++) { const f = i / 13; if (T.alt((c.x + (q[0] / K - c.x) * f) * K, (c.z + (q[2] / K - c.z) * f) * K) > (c.y / E + (q[1] / K - c.y / E) * f) * K + 25) ok = false; } }
       x = clamp(x, l / 2 + 6, innerWidth - l / 2 - 6); y = e.p ? y - 14 : clamp(y - 18, 152, innerHeight * .5); const bute = () => vus.some(v => Math.abs(v[0] - x) < (v[2] + l) / 2 + 4 && Math.abs(v[1] - y) < (v[3] + h) / 2 + 2);
       if (e.p) { if (bute()) ok = false; } else for (let i = 0; i < 6 && ok && bute(); i++) y += 12; if (ok) vus.push([x, y, l, h]); e.style.visibility = ok ? '' : 'hidden'; e.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`; } }
   else reperes(t);
