@@ -231,21 +231,22 @@ async function surFix(p) {
   if (hors < 10000) { const [x, z] = versXZ(c.latitude, c.longitude); const m = mieuxPlacer(x, z); if (m) { await recentrer(...m); if (gps === null) return; } }
   const [x, z] = versXZ(c.latitude, c.longitude), lim = T.n * T.cell / 2 - 100;
   if (Math.abs(x) > lim || Math.abs(z) > lim) { info(`${natif ? 'GPS reçu. ' : ''}Vous êtes à ${nf(Math.max(1, hors / 1000))} km des cartes internes, la vue reste en simulation.`); P.reel = false; horsZone = true; return; } horsZone = false;
-  const alt = c.altitude == null ? T.alt(x, z) + 2 : c.altitude - (c.mer || /iPhone|iPad/.test(navigator.userAgent) ? 0 : GEOIDE), t = p.timestamp; let cap = P.reel ? P.cap : 0, vs = 0, v = c.speed ?? 0;
-  if (dernier && t > dernier.t) { const dt = (t - dernier.t) / 1000, d = Math.hypot(x - dernier.x, z - dernier.z); vs = (alt - dernier.alt) / dt; if (c.speed == null) v = d / dt; if (d > 4) cap = (Math.atan2(x - dernier.x, -(z - dernier.z)) / R + 360) % 360; vs = (P.vs || 0) * .6 + vs * .4; }
-  if (c.heading != null && !isNaN(c.heading) && v > 1.5) cap = c.heading;
-  dernier = { x, z, alt, t }; const neuf = !P.reel; P.cible = { x, z, alt, cap }; if (neuf) { Object.assign(P, P.cible); oublierChoix(); } if (c.altitude == null) vs = 0; if (baro && Date.now() - baro.t < 3000) { vs = baro.vs; if (baro.cale) P.cible.alt = baro.alt; } Object.assign(P, { v, vs, reel: true, pose: false, recu: tempsVol() });
+  if (dernier && p.timestamp - dernier.t > 15000) { P.reel = false; dernier = null; } // retour d'une autre appli ou signal revenu : on repart de la position actuelle
+  const alt = c.altitude == null ? T.alt(x, z) + 2 : c.altitude - (c.mer || /iPhone|iPad/.test(navigator.userAgent) ? 0 : GEOIDE), t = p.timestamp; let cap = P.cap || 0, sur = false, vs = 0, v = c.speed ?? 0;
+  if (dernier && t > dernier.t) { const dt = (t - dernier.t) / 1000, d = Math.hypot(x - dernier.x, z - dernier.z); vs = (alt - dernier.alt) / dt; if (c.speed == null) v = d / dt; if (d > 4) sur = true; if (d > 4) cap = (Math.atan2(x - dernier.x, -(z - dernier.z)) / R + 360) % 360; vs = (P.vs || 0) * .6 + vs * .4; }
+  if (c.heading != null && !isNaN(c.heading) && v > 1.5) { cap = c.heading; sur = true; }
+  dernier = { x, z, alt, t }; const neuf = !P.reel; if (neuf) P.sansCap = true; P.cible = { x, z, alt, cap }; if (neuf) { Object.assign(P, P.cible); oublierChoix(); } if (P.sansCap && sur) { P.sansCap = false; P.cap = cap; tenu = null; cv.init = false; } if (c.altitude == null) vs = 0; if (baro && Date.now() - baro.t < 3000) { vs = baro.vs; if (baro.cale) P.cible.alt = baro.alt; } Object.assign(P, { v, vs, reel: true, pose: false, recu: tempsVol() });
   info(c.accuracy > 60 ? `Position GPS imprécise (± ${nf(c.accuracy)} m).` : '');
 }
 // Suivi du vol : trace, spirale en cours, thermiques enroulés comparés aux thermiques prévus. Les prévisions, elles, ne sont pas modifiées (choix de Jean)
 const suivi = Vol.analyseur(); let spire = null; try { localStorage.removeItem('trouves'); } catch { }
+const enVol = { t: 0 }; // si le téléphone ferme la page en arrière-plan, on revient directement en vol
 function apprendre(p) {
-  const c = p.coords; if (c.accuracy > 100) return; const br = baro?.cale && Date.now() - baro.t < 3000 ? baro.alt : null; if (!REJ) Trace.ajouter([p.timestamp, +c.latitude.toFixed(6), +c.longitude.toFixed(6), c.altitude == null ? null : Math.round(c.altitude * 10) / 10, br == null ? null : Math.round(br)]);
+  const c = p.coords; if (c.accuracy > 100) return; const br = baro?.cale && Date.now() - baro.t < 3000 ? baro.alt : null; if (!REJ) { if (Date.now() - enVol.t > 10000) { enVol.t = Date.now(); try { localStorage.setItem('envol', enVol.t); } catch { } } Trace.ajouter([p.timestamp, +c.latitude.toFixed(6), +c.longitude.toFixed(6), c.altitude == null ? null : Math.round(c.altitude * 10) / 10, br == null ? null : Math.round(br)]); }
   if (c.altitude == null && br == null) return; const alt = br ?? c.altitude - (c.mer || /iPhone|iPad/.test(navigator.userAgent) ? 0 : GEOIDE), o = suivi.ajouter({ t: p.timestamp / 1000, la: c.latitude, lo: c.longitude, alt }); spire = o.spirale ? { ...o.spirale, recu: tempsVol() } : null; if (!o.fini || !res) return;
   const m = o.fini; m.source = Vol.source(m, (a, b) => { const [x, z] = versXZ(a, b); return T.alt(x, z); }); const [x, z] = versXZ(...m.source); let b = null, e = 800; for (const t of res.th) { const [u, w] = Modele.position(t, m.alt), [xn, zn] = versXZ(m.la, m.lo), d = Math.min(Math.hypot(t.x - x, t.z - z), Math.hypot(u - xn, w - zn)); if (d < e) { e = d; b = t; } }
   m.prevu = b?.modele || 0; m.annonce = !!b && e < 500;
   (REJ ? q => REJ.th.push(q) : Trace.thermique)({ t: m.t0, duree: Math.round(m.t1 - m.t0), gain: Math.round(m.gain), vario: +m.vario.toFixed(2), prevu: +m.prevu.toFixed(2), annonce: m.annonce });
-  const v = m.vent; $('appris').textContent = `Thermique à +${nf(m.vario, 1)} de moyenne. Vent mesuré : ${nf(Math.hypot(...v) * 3.6)} km/h ${cdir((Math.atan2(-v[0], -v[1]) / R + 360) % 360)}.`; $('appris').hidden = false; clearTimeout(apprendre.fin); apprendre.fin = setTimeout(() => $('appris').hidden = true, 15000);
 }
 // Trace du vol, écrite par paquets dans le téléphone : une coupure ne fait perdre que quelques secondes
 const Trace = (() => {
@@ -319,7 +320,7 @@ window.__baro = (alt, vs, cale) => { baro = { alt, vs, cale, t: Date.now() }; if
 window.__gps = p => { if (gps !== null) surFix(p).catch(echec); };
 window.__refus = c => { info({ refus: 'Position refusée. Autorisez la position précise dans les réglages de l’appli.', eteint: 'Le GPS du téléphone est éteint. Activez la localisation.', absent: 'Ce téléphone n’a pas de GPS.' }[c]); if (c !== 'eteint') { arretGps(); } };
 window.__retour = () => { if (!$('vols').hidden) { $('vols').hidden = true; return true; } if (!$('regions').hidden) { $('regions').hidden = true; return true; } if (!$('chaine').hidden) { $('chaine').hidden = true; return true; } if (!$('ema').hidden) { fermerE(); return true; } if (S.mode === 'vol') { mode('carte'); return true; } return false; };
-function arretGps() { const rj = REJ; if (rj) { REJ = null; } else if (natif) natif.arreter(); else if (gps !== null) navigator.geolocation.clearWatch(gps); baro = null; horsZone = false; $('cap').hidden = $('alerte').hidden = true; gps = null; dernier = null; spire = null; suivi.vider(); Trace.ecrire(); $('appris').hidden = true; P.reel = false; $('gps').setAttribute('aria-pressed', false); verrou?.release?.().catch(() => { }); verrou = null; boutons(); if (rj && T) { info(''); METEO = { [S.zone]: meteoDe(T.lat, T.lon) }; const a = fmtC.format(new Date()); S.jour = joursDispo().find(x => x >= a) || null; $('mois').value = new Date().getMonth(); $('heure').value = rj.heure; P = null; oublierChoix(); chips(); recalc(); actualiser(S.zone); } }
+function arretGps() { const rj = REJ; if (!rj) { enVol.t = 0; try { localStorage.removeItem('envol'); } catch { } } if (rj) { REJ = null; } else if (natif) natif.arreter(); else if (gps !== null) navigator.geolocation.clearWatch(gps); baro = null; horsZone = false; $('cap').hidden = $('alerte').hidden = true; gps = null; dernier = null; spire = null; suivi.vider(); Trace.ecrire(); $('appris').hidden = true; P.reel = false; $('gps').setAttribute('aria-pressed', false); verrou?.release?.().catch(() => { }); verrou = null; boutons(); if (rj && T) { info(''); METEO = { [S.zone]: meteoDe(T.lat, T.lon) }; const a = fmtC.format(new Date()); S.jour = joursDispo().find(x => x >= a) || null; $('mois').value = new Date().getMonth(); $('heure').value = rj.heure; P = null; oublierChoix(); chips(); recalc(); actualiser(S.zone); } }
 $('gps').onclick = () => {
   if (gps !== null) { arretGps(); info('Simulation'); return; }
   if (natif) { gps = 'natif'; info(natif.baro() ? 'Recherche de la position…' : 'Pas de baromètre sur ce téléphone, vario calculé par GPS. Recherche de la position…'); $('gps').setAttribute('aria-pressed', true); natif.demarrer(); maintenant(); boutons(); return; }
@@ -508,7 +509,7 @@ $('brises').setAttribute('aria-pressed', aero); $('brises').onclick = () => { ae
 $('mesvols').onclick = mesVols; $('vfin').onclick = () => { $('vols').hidden = true; };
 $('amp').onclick = () => { reel = !reel; try { localStorage.setItem('reel', reel ? '1' : '0'); } catch { } const a = E; viserAmpli(true); o.y *= E / a; };
 $('cfin').onclick = () => { $('chaine').hidden = true; };
-function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = noyau.visible = false; if (!v) document.body.classList.remove('spirale'); traj.visible = trajB.visible = v && soleil; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); poserAero(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation : tournez avec ◀ ▶.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
+function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = noyau.visible = false; if (!v) document.body.classList.remove('spirale'); traj.visible = trajB.visible = v && soleil; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); poserAero(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); clearTimeout(mode.fin); if (gps === null) mode.fin = setTimeout(() => { if (gps === null && !P?.pose) info(''); }, 7000); info(gps === null ? heberge ? 'Simulation : tournez avec ◀ ▶.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
 $('mVol').onclick = () => mode('vol'); $('mCarte').onclick = () => mode('carte');
 $('zone').onclick = () => { $('q').value = ''; chercher(); carteChaine(); }; let tr; for (const i of ['heure', 'mois']) $(i).oninput = () => { cancelAnimationFrame(tr); tr = requestAnimationFrame(recalc); };
 for (const [b, s] of [['g', -1], ['d', 1]]) { $(b).onpointerdown = e => { barre = s; $(b).setPointerCapture(e.pointerId); }; $(b).onpointerup = $(b).onpointercancel = () => barre = 0; $(b).oncontextmenu = e => e.preventDefault(); $(b).onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') barre = s; }; $(b).onkeyup = () => barre = 0; }
@@ -573,7 +574,7 @@ addEventListener('resize', taille); { const ro = new ResizeObserver(taille); ro.
 /* ---------- vue de vol ---------- */
 let tHud = 0, barreTuile = false;
 // Choix stratégique en cross : trois thermiques atteignables, A, B et C, comparables d'un coup d'œil ; le cap tenu désigne la cible
-const slots = [null, null, null], LET = 'ABC'; let cible = null, routeC = null, ancre = null, tChoix = 0, resChoix = null, vuAide = false;
+const slots = [null, null, null], LET = 'ABC'; let cible = null, mieux = null, routeC = null, ancre = null, tChoix = 0, resChoix = null, vuAide = false;
 const lignes = slots.map((_, i) => { const li = document.createElement('li'), b = document.createElement('button'); li.append(b); li.hidden = true; $('liste').append(li); return b; });
 const vide = document.createElement('li'); vide.className = 'vide'; $('liste').append(vide);
 const etiq = slots.map((_, i) => { const e = document.createElement('div'); e.className = 'ch'; return e; });
@@ -591,11 +592,10 @@ function oublierChoix() { slots.fill(null); cible = null; routeC = null; ancre =
 // Couleur d'une colonne selon sa force à l'heure où le pilote l'atteindra
 function teindre(t, v) { if (!col || Math.abs(v - (t.teint ?? t.vario)) < .08) return; t.teint = v; const c = couleur(v).map(x => Math.pow(x, 2.2)), A = col.geometry.attributes.teinte, B = volutes.geometry.attributes.teinte, j = res.th.indexOf(t), n = B.count / res.th.length; for (let k = t.debut; k < t.debut + t.nb; k++) A.array.set(c, k * 3); for (let k = j * n; k < j * n + n; k++) B.array.set(c, k * 3); A.needsUpdate = B.needsUpdate = true; }
 // Noyau estimé pendant la spirale : colonne verte à l'endroit où ça monte le plus, qui dérive avec le vent mesuré
-const noyau = new THREE.Group(), etNoyau = document.createElement('div'); { const c = (r, k, o) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 4, 20, 1, true), new THREE.MeshBasicMaterial({ color: k, side: THREE.DoubleSide, transparent: true, opacity: o, depthWrite: false })); m.renderOrder = 6; noyau.add(m); }; c(.16, 0xffffff, .5); c(.11, 0x007a3d, .9); noyau.visible = false; monde.add(noyau); etNoyau.className = 'ch no'; }
+const noyau = new THREE.Group(); { const c = (r, k, o) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 4, 20, 1, true), new THREE.MeshBasicMaterial({ color: k, side: THREE.DoubleSide, transparent: true, opacity: o, depthWrite: false })); m.renderOrder = 6; noyau.add(m); }; c(.16, 0xffffff, .5); c(.11, 0x007a3d, .9); noyau.visible = false; monde.add(noyau); }
 function tracerNoyau() {
-  const age = spire ? (tempsVol() - spire.recu) / 1000 : 99, on = age < 5 && !!P.reel && spire.vario > 0; noyau.visible = on; document.body.classList.toggle('spirale', on); if (!on) { etNoyau.remove(); return; }
+  const age = spire ? (tempsVol() - spire.recu) / 1000 : 99, on = age < 5 && !!P.reel && spire.vario > 0; noyau.visible = on; document.body.classList.toggle('spirale', on); if (!on) return;
   const [x0, z0] = versXZ(...spire.noyau), x = x0 + spire.vent[0] * age, z = z0 - spire.vent[1] * age, d = Math.hypot(x - P.x, z - P.z); noyau.position.set(x / K, P.alt / K, z / K); const ec = clamp(Math.hypot(x / K - cam.position.x, z / K - cam.position.z) * .35, .12, 1); noyau.scale.set(ec, 1, ec); // fin quand il est tout près
-  etNoyau.d = { ecart: ((Math.atan2(x - P.x, -(z - P.z)) / R - P.cap + 540) % 360) - 180, t: { axe: Array(13).fill([x, P.alt + 60, z]) } }; const h = `<span>Noyau<small>${spire.vario >= 0 ? '+' : '−'}${nf(Math.abs(spire.vario), 1)} de moyenne</small></span>`; if (etNoyau.h0 !== h) { etNoyau.h0 = h; etNoyau.innerHTML = h; etNoyau.l = 0; } if (etNoyau.parentNode !== $('lab')) $('lab').prepend(etNoyau);
 }
 function majChoix() {
   // route suivie : direction du déplacement sur 600 m, insensible aux tours dans un thermique
@@ -605,7 +605,7 @@ function majChoix() {
   if (resChoix !== res) for (let i = 0; i < 3; i++) if (slots[i]) { let b = null, m = 400; for (const t of res.th) { const d = memes(slots[i], t); if (d < m) { m = d; b = t; } } if (b) slots[i].t = b; else { slots[i] = null; if (cible === i) cible = null; } }
   const act = cible !== null ? slots[cible].t : null, garde = viserAuto(act);
   if (resChoix !== res || garde !== act || maint - tChoix > 2500) {
-    tChoix = maint; resChoix = res; const L = Modele.options(res, T, P, routeC, t => slots.some(s => s?.t === t));
+    tChoix = maint; resChoix = res; const L = Modele.options(res, T, P, routeC, t => slots.some(s => s?.t === t)); mieux = L[0]?.t || null;
     const C = L.map(d => d.t).filter(t => !garde || (t !== garde && Math.hypot(t.x - garde.x, t.z - garde.z) > 800)); if (garde) C.unshift(garde); C.length = Math.min(3, C.length);
     for (let i = 0; i < 3; i++) if (slots[i] && !C.includes(slots[i].t)) slots[i] = null;
     for (const t of C) if (!slots.some(s => s?.t === t)) { const [a, b] = versLL(t.x, t.z); slots[slots.indexOf(null)] = { t, la: a, lo: b }; }
@@ -625,12 +625,12 @@ function majChoix() {
   });
   entG.setDrawRange(0, ne); entG.attributes.position.needsUpdate = true;
   const n = slots.filter(Boolean).length, pr = n ? null : res.th.map(t => Modele.atteindre(res, T, P, t)).sort((a, b) => a.dist - b.dist)[0];
-  vide.hidden = n > 0; if (!n) vide.textContent = !res.th.length ? 'Pas de thermique exploitable à cette heure.' : pr.dist < 300 ? 'Vous êtes dans un thermique, aucun autre à portée devant vous.' : `Aucun thermique à portée devant vous. Le plus proche est à ${nf(pr.dist / 1000, 1)} km.`;
+  vide.hidden = n > 0 || !!U.soleil.value; if (!n) vide.textContent = !res.th.length ? 'Pas de thermique exploitable à cette heure.' : pr.dist < 300 ? 'Vous êtes dans un thermique, aucun autre à portée devant vous.' : `Aucun thermique à portée devant vous. Le plus proche est à ${nf(pr.dist / 1000, 1)} km.`;
   const ac = col?.geometry.attributes.info; if (ac) { for (const t of res.th) { const i = slots.findIndex(s => s?.t === t), v = i >= 0 ? (cible === null || cible === i ? 1 : U.soleil.value ? .85 : .6) : AUTRES; for (let k = t.debut; k < t.debut + t.nb; k++) ac.array[k * 4 + 3] = v; const gr = grains.geometry.attributes.acc; gr.array.fill(v, t.g0, t.g0 + 26); gr.needsUpdate = true; } ac.needsUpdate = true; const va = volutes.geometry.attributes.acc; for (let j = 0, N = va.count / res.th.length; j < res.th.length; j++) va.array.fill(ac.array[res.th[j].debut * 4 + 3], j * N, j * N + N); va.needsUpdate = true; }
 }
 // Cercle vu de dessus, cap en haut. Rouge pâle en pointillés : zone prévue à votre altitude. Trace : ce que l'air a réellement fait. Vert : noyau mesuré en enroulant
 const Cercle = (() => {
-  const c = $('cercle'), x = c.getContext('2d'); let F = [], ech = 800, but = 800, derive = [0, 0], memo = null, mes = null, hl = 0, ts = 0, vu = 0; const ETAPES = [100, 200, 400, 800, 1600];
+  const c = $('cercle'), x = c.getContext('2d'); let F = [], ech = 800, but = 800, derive = [0, 0], memo = null, mes = null, montre = -1e9, hl = 0, ts = 0, vu = 0; const ETAPES = [100, 200, 400, 800, 1600];
   const chaud = v => v < .3 ? null : v < 1.1 ? ['#f0a030', 4.5] : v < 2 ? ['#e05a00', 6.5] : v < 3 ? ['#d00018', 8.5] : ['#7a0050', 10.5]; // mouvement de l'air : vario plus la chute propre de la voile
   function tracer(t, dt) {
     hl += dt * 1000 * (P.reel ? allure() : vit); const m = P.reel ? tempsVol() : hl, q = P.reel ? P.cible : P, d = F[F.length - 1];
@@ -643,6 +643,8 @@ const Cercle = (() => {
     const Z = []; for (const o of res.th) { if (P.alt < o.sol || P.alt > o.plafond) continue; const [a, b] = Modele.position(o, P.alt), g = clamp((P.alt - o.sol) / (o.plafond - o.sol), 0, 1) * 12, i = Math.min(11, g | 0), k = g - i, L = j => o.axe[i][j] + (o.axe[i + 1][j] - o.axe[i][j]) * k, dx = a - P.x, dz = b - P.z, r = L(3), el = L(5), an = o.axe[i][6], l = Math.hypot(dx, dz), u = (dx * Math.cos(an) + dz * Math.sin(an)) / el, v = -dx * Math.sin(an) + dz * Math.cos(an), h = Math.hypot(u, v); Z.push({ o, dx, dz, r, el, an, l, bord: h <= r ? 0 : l * (1 - r / h) }); } Z.sort((a, b) => a.bord - b.bord);
     const z = Z[0], loinN = memo ? (() => { const [a, b] = ouNoyau(); return Math.hypot(a, b); })() : 1e9, voulu = actif ? Math.max(80, loinN * 1.25) : Math.min(memo ? loinN * 1.2 : 1e9, z ? Math.min(z.bord + z.r * .6, 1600) : 1600);
     const e = ETAPES.find(v => v >= voulu) || 1600; if (e > but || voulu < e * .85) but = e; ech += (but - ech) * (1 - Math.exp(-pas * 3));
+    const q4 = F.find(q => m - q.t <= 5000), monte = F.length > 5 && q4 && m - q4.t > 2500 ? (F[F.length - 1].alt - q4.alt) / (F[F.length - 1].t - q4.t || 1) * 1000 : 0;
+    if (actif || memo || monte > .4 || (z && z.bord < 400)) montre = m; if (montre > m) montre = -1e9; $('bloc').hidden = !(m - montre < 10000); // n'apparaît qu'à l'approche d'un thermique ou quand ça monte
     const T0 = c.clientWidth, p = Math.min(3, devicePixelRatio || 1); if (!T0) return; if (c.width !== Math.round(T0 * p)) c.width = c.height = Math.round(T0 * p); const C = T0 / 2, Ro = C - 3, s = (Ro - 2) / ech, a = -P.cap * R; x.setTransform(p, 0, 0, p, 0, 0); x.clearRect(0, 0, T0, T0); x.translate(C, C);
     x.save(); x.beginPath(); x.arc(0, 0, Ro, 0, 7); x.fillStyle = '#fff'; x.fill(); x.clip(); x.rotate(a);
     for (const q of Z) { if (q.bord > ech * 1.5) break; x.beginPath(); x.ellipse(q.dx * s, q.dz * s, q.r * q.el * s, q.r * s, q.an, 0, 7); x.fillStyle = q.o === z.o && !q.bord ? '#ff8a7a' : '#ffc4ba'; x.fill(); x.lineWidth = 2.5; x.setLineDash([6, 4]); x.strokeStyle = '#a00010'; x.stroke(); x.setLineDash([]); }
@@ -662,8 +664,7 @@ const Cercle = (() => {
     texte('N', Math.sin(a) * (Ro - 12), -Math.cos(a) * (Ro - 12), 17);
     x.beginPath(); x.moveTo(0, -12); x.lineTo(8, 9); x.lineTo(0, 4.5); x.lineTo(-8, 9); x.closePath(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#000'; x.fill();
     const E = $('etatC'), cote = (dx, dz) => { const e = ((Math.atan2(dx, -dz) / R - P.cap + 540) % 360) - 180; return Math.abs(e) < 25 ? '▲' : Math.abs(e) > 155 ? '▼' : e < 0 ? '◀' : '▶'; }, ar = v => nf(Math.round(v / 10) * 10);
-    const q4 = F.find(q => m - q.t <= 5000), monte = F.length > 5 && q4 && m - q4.t > 2500 ? (F[F.length - 1].alt - q4.alt) / (F[F.length - 1].t - q4.t || 1) * 1000 : 0;
-    let tx = '', cl = ''; if (!actif && monte > .4) { tx = `Ça monte +${nf(monte, 1)}`; cl = 'm'; } else if (coeur) { const l = Math.hypot(...coeur); tx = l < 20 ? 'Dans le noyau' : `Noyau ${ar(l)} m ${cote(...coeur)}`; cl = 'n'; } else if (z && !z.bord) { tx = 'Zone prévue'; cl = 'z'; } else if (z && z.bord < 1500) tx = `Zone à ${ar(Math.max(10, z.bord))} m ${cote(z.dx, z.dz)}`; if (E.textContent !== tx) E.textContent = tx; if (E.className !== cl) E.className = cl; E.hidden = !tx; const em = `${but < 1000 ? but + ' m' : nf(but / 1000, 1) + ' km'}`; if ($('echC').textContent !== em) $('echC').textContent = em;
+    let tx = '', cl = ''; if (!actif && monte > .4) { tx = `Ça monte +${nf(monte, 1)}`; cl = 'm'; } else if (coeur) { const l = Math.hypot(...coeur); tx = l < 20 ? 'Dans le noyau' : `Noyau ${ar(l)} m ${cote(...coeur)}`; cl = 'n'; } else if (z && !z.bord) { tx = 'Zone prévue'; cl = 'z'; } if (E.textContent !== tx) E.textContent = tx; if (E.className !== cl) E.className = cl; E.hidden = !tx; const em = `${but < 1000 ? but + ' m' : nf(but / 1000, 1) + ' km'}`; if ($('echC').textContent !== em) $('echC').textContent = em;
   }
   const ouNoyau = () => { const [u, v] = versXZ(...memo.noyau), g = (tempsVol() - memo.recu) / 1000; return [u + memo.vent[0] * g - P.x, v - memo.vent[1] * g - P.z]; };
   return { tracer, vider() { F = []; memo = null; } };
@@ -686,13 +687,16 @@ function tracerTraj() {
   for (const [m, g] of [[trajB, .0125], [traj, .0075]]) { const A = m.geometry.attributes.position.array; let k = 0; const p = (i, s) => { const w = (.5 + i * .9) * g, x = L[i * 3] + ox, z = L[i * 3 + 2] + oz; A[k++] = x + nx * w * s; A[k++] = L[i * 3 + 1] + oy; A[k++] = z + nz * w * s; };
     for (let i = 0; i < n - 1; i++) { p(i, -1); p(i + 1, -1); p(i, 1); p(i + 1, -1); p(i + 1, 1); p(i, 1); } m.geometry.setDrawRange(0, k / 3); m.geometry.attributes.position.needsUpdate = true; }
 }
+// Une seule question : vers où aller. XCTrack reste l'instrument de vol de Jean : ni vario, ni altitude, ni vitesse ici
+function bandeau() {
+  const s = cible !== null ? slots[cible] : slots.find(q => q && q.t === mieux) || slots.find(Boolean), d = s?.d, pl = `Plafond prévu ${res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun'}`; let h;
+  if (!d) h = `<p>${vide.textContent}</p>`; else { const b = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`; h = `<svg viewBox="0 0 30 30" role="img" aria-label="${Math.abs(d.ecart) < 10 ? 'Tout droit' : `Tourner de ${nf(Math.abs(d.ecart))} degrés à ${d.ecart < 0 ? 'gauche' : 'droite'}`}"><path d="M15 1 L26 28 L15 21 L4 28Z" transform="rotate(${Math.round(d.ecart)} 15 15)"/></svg>` + b('+' + nf(Math.max(0, d.va), 1), 'm/s prévus') + (d.dist < 300 ? b('Ici', 'vous y êtes') : b(nf(d.dist / 1000, 1) + ' km', 'distance') + b(nf(Math.max(0, Math.round(d.sous / 10) * 10)) + ' m', 'sol à l’arrivée')); }
+  $('hud').className = d && d.dist >= 300 && (d.etat === 'juste' || d.etat === 'bas') ? 'ju' : d ? '' : 'rien'; h += `<em>${pl}</em>`; if (bandeau.h !== h) { bandeau.h = h; $('hud').innerHTML = h; } $('bloc').style.top = $('hud').offsetHeight + 8 + 'px';
+}
 function hud() {
-  const as = P.alt - T.alt(P.x, P.z), b = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
-  $('hud').innerHTML = b((P.vs >= 0 ? '+' : '−') + nf(Math.abs(P.vs), 1), 'vario, m/s') + b(nf(P.alt) + ' m', nf(Math.max(0, as)) + ' m/sol') + b(res.plafond ? nf(Math.round(res.plafond / 50) * 50) + ' m' : 'aucun', 'plafond du jour');
-  if (U.soleil.value) { const reste = res.plafond - P.alt, m = P.vs >= .1; $('hud').innerHTML = `<div class="va${m ? ' m' : ''}"><b>${m ? '+' : '−'}${nf(Math.abs(P.vs), 1)}</b></div><div><b>${nf(P.alt)}</b><span>altitude, m</span></div><div><b>${!res.plafond ? 'aucun' : reste > 50 ? '+' + nf(Math.round(reste / 10) * 10) : '0'}</b><span>jusqu’au plafond</span></div>`; $('bloc').style.top = $('hud').offsetHeight + 8 + 'px'; }
   const ab = Modele.abrite(T, res.aero, P.x, P.z, P.alt) > .35; $('abri').hidden = !ab; res.plusTard?.(); devL = Modele.devant(res, P);
-  majChoix();
-  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, U.soleil.value ? 2 : 5);
+  majChoix(); bandeau();
+  const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, U.soleil.value ? 1 : 5);
   for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${o.nom ? o.nom + ' ' : ''}${nf(o.y)}${o.nom ? '' : ' m'}`; e.p = { x: o.x, y: o.h, z: o.z }; return e; }));
   // Trajectoire à la finesse réglée, vent compris, jusqu'au sol
   const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = Modele.reglage.finesse * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
@@ -772,6 +776,7 @@ async function enregistrer(m, tout) {
   METEO = { louron: meteoDe(...(lieu || CENTRES.louron)) };
   const j = joursDispo(), now = new Date(), auj = fmtC.format(now), f = j.filter(x => x > auj || (x === auj && heureLoc(now) < 17)); S.jour = f[0] || null; $('mois').value = now.getMonth();
   taille(); if (lieu) await charger(`p${(+lieu[0]).toFixed(3)},${(+lieu[1]).toFixed(3)}`, +lieu[0], +lieu[1], null, String(lieu[2])); else await charger('louron'); taille(); requestAnimationFrame(image);
+  let ev = 0; try { ev = +localStorage.getItem('envol'); } catch { } if (ev && Date.now() - ev < 18e5 && !$('gps').hidden) { mode('vol'); $('gps').click(); }
   if (web) preparerWeb().catch(console.warn);
 })().catch(echec);
 window.__app = { rd, get DECOS() { return DECOS; }, allerDeco, borner, dansMassif, MASSIFS, recentrer, charger, versLL, convertir, urlMeteo, PTS, get T() { return T; }, get METEO() { return METEO; }, actualiser, S, get P() { return P; }, get res() { return res; }, get dev() { return devL; }, slots, get cible() { return cible; }, get route() { return routeC; }, get spire() { return spire; }, Trace, o, get REJ() { return REJ; }, libre, get tenu() { return tenu; }, get soleilH() { return $('heure').value; } };
