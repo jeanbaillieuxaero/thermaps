@@ -170,7 +170,8 @@ const Modele = (() => {
   const position = (t, alt) => { const a = t.axe, f = clamp((alt - t.sol) / (t.plafond - t.sol), 0, 1) * 12, i = Math.min(11, f | 0), g = f - i; return [a[i][0] + (a[i + 1][0] - a[i][0]) * g, a[i][2] + (a[i + 1][2] - a[i][2]) * g]; };
 
   // Thermiques devant soi, classés selon gain, distance et écart au cap
-  function devant(res, P, demi = 45, portee = 6000, finesse = 8) {
+  const reglage = { finesse: 8 }; // finesse sans vent, réglée par le pilote
+  function devant(res, P, demi = 45, portee = 6000, finesse = reglage.finesse) {
     const L = [];
     for (const t of res.th) {
       let alt = P.alt, x, z, dist = 0, ecart = 0;
@@ -181,8 +182,8 @@ const Modele = (() => {
     }
     return L.sort((a, b) => b.note - a.note);
   }
-  // Glisser du pilote jusqu'à un thermique, à finesse 8 dans l'air, vent compris : arrivée, relief survolé, gain et temps
-  function atteindre(res, T, P, t, finesse = 8) {
+  // Glisser du pilote jusqu'à un thermique, à la finesse réglée, dans l'air, vent compris : arrivée, relief survolé, gain et temps
+  function atteindre(res, T, P, t, finesse = reglage.finesse) {
     let alt = P.alt, x, z, dist = 0, cap = 0, k = 1;
     for (let i = 0; i < 4; i++) { [x, z] = position(t, clamp(alt, t.sol, t.plafond)); dist = Math.hypot(x - P.x, z - P.z); cap = Math.atan2(x - P.x, -(z - P.z)); k = Math.max(.25, 1 + (res.vent.u * Math.sin(cap) + res.vent.v * Math.cos(cap)) * .07); alt = P.alt - dist / (finesse * k); }
     let libre = 1e4; const n = Math.max(1, Math.ceil(dist / 100)); for (let i = Math.min(3, n); i <= n; i++) { const f = i / n; libre = Math.min(libre, P.alt + (alt - P.alt) * f - T.alt(P.x + (x - P.x) * f, P.z + (z - P.z) * f)); }
@@ -202,6 +203,6 @@ const Modele = (() => {
     const y = t.plafond - 150, [x, z] = position(t, y); let n = 0; const Q = { x, z, alt: y };
     for (const u of res.th) { if (u === t || Math.hypot(u.x - t.x, u.z - t.z) < 1500) continue; const d = atteindre(res, T, Q, u); if (d.dist < 10000 && (d.etat === 'ok' || d.etat === 'juste') && Math.abs(((d.cap - route + 540) % 360) - 180) < 60) n++; } return n;
   }
-  return { atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
+  return { reglage, atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
 })();
 if (typeof module !== 'undefined') module.exports = Modele;

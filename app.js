@@ -199,7 +199,7 @@ function placerPilote() {
 function voler(dt) {
   P.cap = (P.cap + barre * 22 * dt + 360) % 360; const a = P.cap * R; let w = 0;
   for (const t of res.th) { if (P.alt < t.sol || P.alt > t.plafond) continue; const [x, z] = Modele.position(t, P.alt), d = Math.hypot(P.x - x, P.z - z), i = clamp(((P.alt - t.sol) / (t.plafond - t.sol) * 12) | 0, 0, 12), r = t.axe[i][3] * 1.3; if (d < r) w = Math.max(w, t.axe[i][4] * (1 - (d / r) ** 2)); }
-  P.vs += ((w - (barre ? 1.2 : 1.1)) - P.vs) * Math.min(1, dt); const lim = T.n * T.cell / 2 - 200;
+  P.vs += ((w - 10 / Modele.reglage.finesse * (barre ? 1.1 : 1)) - P.vs) * Math.min(1, dt); const lim = T.n * T.cell / 2 - 200;
   const vx = Math.sin(a) * 10 + res.vent.u * .7, vz = -Math.cos(a) * 10 - res.vent.v * .7; P.v = Math.hypot(vx, vz);
   P.x = clamp(P.x + vx * dt, -lim, lim); P.z = clamp(P.z + vz * dt, -lim, lim); P.alt = Math.max(P.alt + P.vs * dt, T.alt(P.x, P.z) + 3); P.pose = P.alt < T.alt(P.x, P.z) + 4;
 }
@@ -370,6 +370,8 @@ const versXY = (la, lo) => [(lo - IX.lon0) / (IX.nx * IX.s * IX.dlo) * 100, (IX.
 $('cimg').onclick = e => { const r = $('cimg').getBoundingClientRect(), lo = IX.lon0 + (e.clientX - r.left) / r.width * IX.nx * IX.s * IX.dlo, la = IX.lat1 - (e.clientY - r.top) / r.height * IX.ny * IX.s * IX.dla; const px = r.width / (IX.nx * IX.s * IX.dlo * 111.32 * Math.cos(la * R)); let b = null, m = 18 / px; for (const d of DECOS) { const k = loin(d, la, lo); if (k < m) { m = k; b = d; } } if (b) return allerDeco(b); $('chaine').hidden = true; if (gps !== null) arretGps(); charger(`p${la.toFixed(2)},${lo.toFixed(2)}`, la, lo).catch(echec); };
 const plier = p => { $('bas').classList.toggle('plie', p); $('plier').setAttribute('aria-expanded', !p); $('plier').setAttribute('aria-label', p ? 'Afficher les réglages' : 'Plier les réglages'); try { localStorage.setItem('plie', p ? '1' : '0'); } catch { } };
 $('plier').onclick = () => plier(!$('bas').classList.contains('plie')); { let p = false; try { p = localStorage.getItem('plie') === '1'; } catch { } plier(p); }
+const regler = v => { v = clamp(Math.round((+v || 8) * 2) / 2, 5, 12); Modele.reglage.finesse = v; $('fin').value = v; $('vFin').textContent = `Finesse ${nf(v, v % 1 ? 1 : 0)}`; };
+{ let v = 8; try { v = localStorage.getItem('finesse'); } catch { } regler(v); } $('fin').oninput = () => { regler($('fin').value); try { localStorage.setItem('finesse', $('fin').value); } catch { } };
 $('amp').onclick = () => { reel = !reel; try { localStorage.setItem('reel', reel ? '1' : '0'); } catch { } const a = E; viserAmpli(true); o.y *= E / a; };
 $('cfin').onclick = () => { $('chaine').hidden = true; };
 function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = false; traj.visible = trajB.visible = v && soleil; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation : tournez avec ◀ ▶.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
@@ -494,7 +496,7 @@ function ruban(d, G, gr, bas, trou) {
   for (let i = 0; i < 41; i++) { const f = i / 41, g = f + (trou || 1) / 41, w = q => (.5 + q * l / K * .6) * .0026 * gr, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
   G.attributes.position.needsUpdate = true;
 }
-// Trajectoire au cap tenu : ruban plein, noir bordé de blanc, posé sur la descente à finesse 8
+// Trajectoire au cap tenu : ruban plein, noir bordé de blanc, posé sur la descente à la finesse réglée
 const ruT = (c, o) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(60 * 18), 3)); const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, depthWrite: false })); m.frustumCulled = false; m.visible = false; m.renderOrder = o; monde.add(m); return m; }, trajB = ruT(0xffffff, 6), traj = ruT(0x0b57d0, 7);
 function tracerTraj() {
   const L = capG.attributes.position.array, n = capG.drawRange.count, a = P.cap * R, nx = Math.cos(a), nz = Math.sin(a), ox = P.x / K - L[0], oy = P.alt / K - .04 - L[1], oz = P.z / K - L[2];
@@ -509,8 +511,8 @@ function hud() {
   majChoix();
   const dl = sommets.map(o => { const d = Math.hypot(o.x - P.x, o.z - P.z), e = ((Math.atan2(o.x - P.x, -(o.z - P.z)) / R - P.cap + 540) % 360) - 180; return { ...o, d, e }; }).filter(o => o.d > 400 && o.d < 12000 && Math.abs(o.e) < 24).sort((a, b) => (a.d / (a.iso + 1)) - (b.d / (b.iso + 1))).slice(0, U.soleil.value ? 2 : 5);
   for (const e of $('lab').querySelectorAll('.som')) e.remove(); $('lab').append(...dl.map(o => { const e = document.createElement('div'); e.className = 'som'; e.textContent = `▲ ${o.nom ? o.nom + ' ' : ''}${nf(o.y)}${o.nom ? '' : ' m'}`; e.p = { x: o.x, y: o.h, z: o.z }; return e; }));
-  // Trajectoire à finesse 8, vent compris, jusqu'au sol
-  const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = 8 * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
+  // Trajectoire à la finesse réglée, vent compris, jusqu'au sol
+  const A = capG.attributes.position.array, c = P.cap * R; let y = P.alt, fin = 61, x = P.x, z = P.z; const vv = 10 + (res.vent.u * Math.sin(c) + res.vent.v * Math.cos(c)) * .7, f = Modele.reglage.finesse * Math.max(.25, vv / 10); for (let i = 0; i < 61; i++) { A.set([x / K, y / K - .04, z / K], i * 3); if (y < T.alt(x, z)) { fin = i + 1; break; } x += Math.sin(c) * 150; z -= Math.cos(c) * 150; y -= 150 / f; } capG.setDrawRange(0, fin); capG.attributes.position.needsUpdate = true;
 }
 // Téléphone lent : la finesse de l'image baisse par paliers tant que l'affichage reste sous 20 images par seconde
 let nIm = 0, sIm = 0; function alleger(ms) { if (!(ms > 0)) return; sIm += Math.min(ms, 1000); if (++nIm < 5 || (nIm < 30 && sIm < 3000)) return; const m = sIm / nIm, r = rd.getPixelRatio(); nIm = sIm = 0; if (m > 50 && r > .6) { rd.setPixelRatio(Math.max(.6, r * .75)); taille(); } else if (m > 50) U.leger.value = 1; }
