@@ -639,8 +639,15 @@ let INV = null, enCours = null; const mo = n => nf(n / 1e6) + ' Mo';
 const adresse = f => new URL(f, location.href).href;
 // Vérifie chaque fichier : le téléphone peut en effacer
 async function etatRegion(m) { const c = await caches.open('cartes'), k = new Set((await c.keys()).map(r => r.url)), n = INV[m].fichiers.filter(f => k.has(adresse(f[0]))).length, v = JSON.parse(localStorage.getItem('regions') || '{}')[m]; return { n, total: INV[m].fichiers.length, complet: n === INV[m].fichiers.length, ancien: n > 0 && !!v && v !== INV[m].v }; }
+// L'appli s'appelait « thermiques » : au premier passage à la nouvelle adresse, les cartes et la météo déjà enregistrées sont reprises, fichier par fichier
+async function reprendre() {
+  const ici = new URL('./', location.href), vieux = new URL('../thermiques/', ici).href; if (!ici.pathname.endsWith('/thermaps/') || !(await caches.has('cartes'))) return;
+  const c = await caches.open('cartes'), L = (await c.keys()).filter(r => r.url.startsWith(vieux + 'data/') || r.url.startsWith(vieux + 'prevision/')); let n = 0;
+  const file = L.slice(), un = async () => { for (let r; r = file.shift();) { const k = ici.href + r.url.slice(vieux.length); if (!(await c.match(k))) { const v = await c.match(r); if (v) await c.put(k, v); } await c.delete(r); if (++n % 5 === 0) { $('hors').hidden = false; $('hors').textContent = `Reprise de vos cartes : ${Math.round(n / L.length * 100)} %`; } } }; await Promise.all([un(), un(), un(), un(), un(), un(), un(), un()]);
+  if (L.length || (await navigator.serviceWorker.getRegistrations()).some(r => r.scope === vieux)) for (const u of [vieux, vieux + 'index.html']) await c.put(u, new Response(`<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${ici.href}"><a href="${ici.href}">Thermaps</a>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })); // l'ancienne icône mène ici
+}
 async function preparerWeb() {
-  await navigator.serviceWorker.register('sw.js'); INV = await lireJson('cartes.json'); $('hors').hidden = false; $('hors').onclick = () => { $('regions').hidden = false; listeRegions(); }; $('rfin').onclick = () => { $('regions').hidden = true; }; await resumer(); setTimeout(autoPrev, 4000);
+  await navigator.serviceWorker.register('sw.js'); await reprendre().catch(e => console.warn(e)); INV = await lireJson('cartes.json'); $('hors').hidden = false; $('hors').onclick = () => { $('regions').hidden = false; listeRegions(); }; $('rfin').onclick = () => { $('regions').hidden = true; }; await resumer(); setTimeout(autoPrev, 4000);
 }
 async function resumer() {
   if (!INV) return; const E = await Promise.all(Object.keys(INV).map(etatRegion)), n = E.filter(e => e.complet).length, k = MA && E[Object.keys(INV).indexOf(MA)]?.complet, nom = MA && MASSIFS[MA].nom;
