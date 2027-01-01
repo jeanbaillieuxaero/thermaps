@@ -110,18 +110,34 @@ const Modele = (() => {
     return { t0, td0, base, sommet: z, sec, plafond: Math.min(sec, base) };
   }
 
-  function calculer(T, wx, d) {
-    const { n, cell, h, lc, gx, gz, cv } = T, N = n * n, mois = moisDec(d), neige = cyc(NEIGE, mois);
+  // Chaleur donnée à l'air par chaque pente à cet instant
+  function chaleur(T, wx, d) {
+    const { n, h, lc, gx, gz } = T, N = n * n, mois = moisDec(d), neige = cyc(NEIGE, mois);
     const s = soleil(d, T.lat, T.lon), s2 = soleil(new Date(d - 18e5), T.lat, T.lon); // le sol réagit avec retard
-    const omb = ombres(T, s), omb2 = ombres(T, s2);
+    const omb2 = ombres(T, s2);
     const c = Math.max(0, s2.y), ciel = c > .02 ? 1098 * c * Math.exp(-.057 / c) : 0, kt = ciel ? clamp(wx.sw / ciel, 0, 1) : 0;
     const diff = 1 - .85 * clamp((kt - .25) / .65, 0, 1), direct = Math.min(950, wx.sw * (1 - diff) / Math.max(c, .1));
-    const flux = new Float32Array(N), q = new Float32Array(N), src = new Float32Array(N);
+    const flux = new Float32Array(N);
     for (let p = 0; p < N; p++) {
       const g = Math.hypot(1, gx[p], gz[p]), cosi = Math.max(0, (-gx[p] * s2.x + s2.y - gz[p] * s2.z) / g), sud = clamp(-gz[p] * 1.5, -1, 1);
       const irr = (omb2[p] ? direct * cosi : 0) + wx.sw * diff * (1 + 1 / g) / 2;
-      flux[p] = Math.max(0, irr * albedoFlux(lc[p], h[p], sud, mois, neige) - 15); q[p] = flux[p];
+      flux[p] = Math.max(0, irr * albedoFlux(lc[p], h[p], sud, mois, neige) - 15);
     }
+    return { s, mois, neige, kt, flux, fm: flou(Float32Array.from(flux), n, 5) };
+  }
+  // Hauteur et force d'un thermique pour une chaleur H donnée
+  function force(wx, z0, H, indice) {
+    const { sec, base, plafond } = parcelle(wx, z0, H), prof = plafond - z0; if (prof < 200) return null;
+    const ws = Math.pow(9.81 / 285 * H / 1150 * prof, 1 / 3), zm = z0 + prof / 2;
+    const vent = Math.hypot(lire(wx.prof, zm, 3), lire(wx.prof, zm, 4)), casse = vent > 6 ? Math.exp(-(vent - 6) / 8) : 1;
+    const brut0 = ws * (.9 + .6 * indice) * casse * (wx.pluie > .3 ? .3 : 1), modele = brut0 - TAUX_CHUTE; if (modele < .1) return null;
+    const vario = modele * (wx.force || 1); return { sec, base, plafond, prof, vent, brut: vario + TAUX_CHUTE, modele, vario }; // force : correction apprise en vol
+  }
+  // Force de chaque thermique un peu plus tard (soleil, ombres et air de ce moment-là)
+  function apres(T, res, wx, d) { const { fm } = chaleur(T, wx, d); for (const t of res.th) { const f = fm[t.p] >= 8 ? force(wx, t.sol, fm[t.p], t.indice) : null; t.apres = f ? f.vario : 0; } }
+
+  function calculer(T, wx, d) {
+    const { n, cell, h, gx, gz, cv } = T, N = n * n, { s, mois, neige, kt, flux, fm } = chaleur(T, wx, d), omb = ombres(T, s), q = Float32Array.from(flux), src = new Float32Array(N);
     // L'air chaud remonte les pentes et décroche sur les ruptures et les crêtes
     const V = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, .707], [1, -1, .707], [-1, 1, .707], [-1, -1, .707]], w = new Float32Array(8);
     for (const p of T.ordre) {
@@ -130,7 +146,7 @@ const Modele = (() => {
       const dec = t ? clamp(.015 + cv[p] / 130, .005, .6) : 1; src[p] = q[p] * dec;
       if (t) for (let a = 0; a < 8; a++) if (w[a]) q[(k + V[a][1]) * n + i + V[a][0]] += q[p] * (1 - dec) * w[a] / t;
     }
-    flou(src, n, 1, 1); const fm = flou(Float32Array.from(flux), n, 5);
+    flou(src, n, 1, 1);
     // Score = forme du relief + air chaud collecté à cette heure, ramené à l'échelle d'une journée d'été (moyenne de référence)
     let ms = 0, mf = 0; for (let p = 0; p < N; p++) { ms += src[p] / N; mf += fm[p] / N; }
     const score = new Float32Array(N), ks = REF.src / Math.max(1e-6, ms), kf = REF.flux / Math.max(1e-6, mf);
@@ -145,10 +161,7 @@ const Modele = (() => {
       if (th.length >= 90) break;
       const i = p % n, k = (p / n) | 0; if (pris.some(o => (o[0] - i) ** 2 + (o[1] - k) ** 2 < 64)) continue; pris.push([i, k]);
       const z0 = h[p], H = fm[p], kk7 = connu.get(p) || 0, indice = kk7 ? clamp(.45 + kk7 / 100, .5, 1) : .15 + .35 * Math.max(0, 1 - pris.length / 90);
-      const { sec, base, plafond } = parcelle(wx, z0, H), prof = plafond - z0; if (prof < 200) continue;
-      const ws = Math.pow(9.81 / 285 * H / 1150 * prof, 1 / 3), zm = z0 + prof / 2;
-      const vent = Math.hypot(lire(wx.prof, zm, 3), lire(wx.prof, zm, 4)), casse = vent > 6 ? Math.exp(-(vent - 6) / 8) : 1;
-      const brut = ws * (.9 + .6 * indice) * casse * (wx.pluie > .3 ? .3 : 1), vario = brut - TAUX_CHUTE; if (vario < .1) continue;
+      const F = force(wx, z0, H, indice); if (!F) continue; const { sec, base, plafond, prof, vent, brut, vario } = F;
       const x0 = (i - n / 2 + .5) * cell, y0 = (k - n / 2 + .5) * cell, axe = []; let x = x0, y = y0;
       // Géométrie : profil vertical d'Allen (NASA, 2006). Rayon et ascendance varient avec la hauteur relative ;
       // le vent de chaque altitude couche la colonne et l'étire.
@@ -160,7 +173,7 @@ const Modele = (() => {
       }
       const derive = Math.hypot(x - x0, y - y0), rayon = Math.max(...axe.map(o => o[3]));
       const pente = Math.hypot(gx[p], gz[p]), face = pente < .12 ? (cv[p] > 8 ? 'crête' : 'fond de vallée ou plateau') : ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'][Math.round(((Math.atan2(-gx[p], gz[p]) / R + 360) % 360) / 45) % 8];
-      th.push({ kk7, H, x: x0, z: y0, sol: z0, plafond, vario, indice, nuage: base <= sec && prof > 300, axe, face, vent, rayon, derive });
+      th.push({ p, modele: F.modele, kk7, H, x: x0, z: y0, sol: z0, plafond, vario, indice, nuage: base <= sec && prof > 300, axe, face, vent, rayon, derive });
     }
     const pl = th.map(t => t.plafond).sort((a, b) => a - b), plafond = pl.length ? pl[Math.floor(pl.length * .8)] : null;
     const zv = plafond ?? T.min + 1200, u = lire(wx.prof, zv, 3), v = lire(wx.prof, zv, 4);
@@ -189,13 +202,14 @@ const Modele = (() => {
     let libre = 1e4; const n = Math.max(1, Math.ceil(dist / 100)); for (let i = Math.min(3, n); i <= n; i++) { const f = i / n; libre = Math.min(libre, P.alt + (alt - P.alt) * f - T.alt(P.x + (x - P.x) * f, P.z + (z - P.z) * f)); }
     const sous = alt - T.alt(x, z), gain = t.plafond - alt, duree = dist / (10 * k);
     const etat = libre < 30 || alt < t.sol + 60 ? 'bas' : gain < 100 ? 'haut' : libre < 100 || sous < 200 ? 'juste' : 'ok';
-    return { t, x, z, dist, cap: (cap / R + 360) % 360, arrivee: alt, sous, libre, gain, duree, etat };
+    const va = t.apres == null ? t.vario : t.vario + (t.apres - t.vario) * Math.min(1, duree / 1200); // force à l'heure d'arrivée
+    return { t, va, x, z, dist, cap: (cap / R + 360) % 360, arrivee: alt, sous, libre, gain, duree, etat };
   }
   // Les trois meilleurs choix autour de la route suivie ; un choix déjà affiché garde un avantage pour éviter les sauts
   function options(res, T, P, route, tenu = () => false, nb = 3) {
     const ec = c => Math.abs(((c - route + 540) % 360) - 180), L = [], tout = res.th.map(t => atteindre(res, T, P, t));
-    for (const d of tout) { if ((d.etat !== 'ok' && d.etat !== 'juste') || d.dist < 300 || d.dist > 10000 || ec(d.cap) > 110) continue;
-      d.note = (.5 + d.t.indice / 2) * (d.t.kk7 ? 1 : .5) * (d.etat === 'ok' ? 1 : .6) * d.gain / (d.duree + d.gain / d.t.vario) * (.55 + .45 * Math.cos(ec(d.cap) * R)) * (tenu(d.t) ? 1.25 : 1); L.push(d); }
+    for (const d of tout) { if ((d.etat !== 'ok' && d.etat !== 'juste') || d.dist < 300 || d.dist > 10000 || ec(d.cap) > 110 || d.va < .1) continue;
+      d.note = (.5 + d.t.indice / 2) * (d.t.kk7 ? 1 : .5) * (d.etat === 'ok' ? 1 : .6) * d.gain / (d.duree + d.gain / d.va) * (.55 + .45 * Math.cos(ec(d.cap) * R)) * (tenu(d.t) ? 1.25 : 1); L.push(d); }
     const C = []; for (const d of L.sort((a, b) => b.note - a.note)) { if (C.length === nb) break; if (C.every(c => Math.hypot(c.x - d.x, c.z - d.z) > 800)) C.push(d); } return C;
   }
   // Thermiques à portée depuis le plafond de celui-ci, dans le sens de la route
@@ -203,6 +217,6 @@ const Modele = (() => {
     const y = t.plafond - 150, [x, z] = position(t, y); let n = 0; const Q = { x, z, alt: y };
     for (const u of res.th) { if (u === t || Math.hypot(u.x - t.x, u.z - t.z) < 1500) continue; const d = atteindre(res, T, Q, u); if (d.dist < 10000 && (d.etat === 'ok' || d.etat === 'juste') && Math.abs(((d.cap - route + 540) % 360) - 180) < 60) n++; } return n;
   }
-  return { reglage, atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
+  return { apres, reglage, atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
 })();
 if (typeof module !== 'undefined') module.exports = Modele;
