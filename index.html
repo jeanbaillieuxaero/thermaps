@@ -73,6 +73,7 @@ details{font-size:14px;color:var(--mut)}summary{min-height:32px;cursor:pointer;c
 @media(max-width:379px){.soleil #hud span{font-size:13px}.soleil #hud b{font-size:34px}.soleil #hud .va b{font-size:50px}}
 @media(max-height:520px){.soleil #hud{padding:3px}.soleil #hud .va b{font-size:40px}.soleil #hud b{font-size:28px}}
 #vl li div{grid-column:1/-1}#vl li{grid-template-columns:1fr 1fr}#vl span{display:block}.soleil #lab .no{background:#007a3d;color:#fff}.spirale #lab .ch:not(.no):not(.un){display:none}
+#ouvrirI{background:var(--on);color:#fff;width:100%;font-weight:600}#vl li{grid-template-columns:repeat(3,1fr)}#vl button{min-width:0;padding:0 6px}#vl .rj{background:var(--on);color:#fff}#fil{pointer-events:auto;align-self:stretch;display:flex;align-items:center;gap:10px;background:#fff;border:3px solid #000;border-radius:10px;padding:0 10px;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}#fil span{flex:none}#fil input{flex:1;min-height:40px;accent-color:#000}
 [hidden]{display:none!important}
 #att b{display:block;font-size:34px;text-align:center}#att{position:fixed;top:0;right:0;bottom:0;left:0;display:grid;place-content:center;background:#a9cce3;font-size:18px}
 @media(min-width:900px){#bas,#dev{left:16px;right:auto;bottom:16px;width:400px;border-radius:16px}#hud{left:16px;right:auto;width:400px}}
@@ -110,11 +111,14 @@ details{font-size:14px;color:var(--mut)}summary{min-height:32px;cursor:pointer;c
 <section id="vol" hidden>
  <div id="hud"></div>
  <div id="dev"><p id="alerte" role="alert" hidden></p><p id="abri" role="status" hidden>Sous le vent probable ici</p><p id="appris" role="status" hidden></p><p id="info" role="status"></p><p id="cap" hidden></p><ol id="liste"></ol>
- <div id="cmd"><button id="g" aria-label="Tourner à gauche">◀</button><button id="d" aria-label="Tourner à droite">▶</button><button id="vit">×1</button><button id="gps" aria-pressed="false">GPS</button></div></div>
+ <div id="fil" hidden><span id="filT"></span><input type="range" id="filR" min="0" step="1000" value="0" aria-label="Moment du vol"></div>
+ <div id="cmd"><button id="g" aria-label="Tourner à gauche">◀</button><button id="d" aria-label="Tourner à droite">▶</button><button id="vit">×1</button><button id="gps" aria-pressed="false">GPS</button><button id="pause" hidden>Pause</button><button data-v="1" aria-pressed="true" hidden>×1</button><button data-v="3" aria-pressed="false" hidden>×3</button><button data-v="10" aria-pressed="false" hidden>×10</button></div></div>
 </section>
 <section id="vols" role="dialog" aria-modal="true" aria-labelledby="vT" hidden>
  <div class="et"><h2 id="vT">Mes vols</h2><button id="vfin" aria-label="Fermer">×</button></div>
  <p>La trace s’enregistre dès que le GPS est actif, tant que l’appli reste affichée à l’écran. Elle reste dans ce téléphone. Le fichier IGC n’est pas signé.</p>
+ <p>« Rejouer » refait le vol dans la vue Vol, comme avec le GPS, avec la météo archivée du jour du vol. Vous pouvez aussi ouvrir des fichiers IGC d’autres appareils.</p>
+ <button id="ouvrirI">Ouvrir un fichier IGC</button><input id="igc" type="file" multiple hidden>
  <ul id="vl"></ul><p id="vp" role="status"></p>
 </section>
 <section id="regions" role="dialog" aria-modal="true" aria-labelledby="rT" hidden>
