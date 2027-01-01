@@ -180,8 +180,12 @@ const voile = new THREE.Group(); { // aile vue de dos : arche fine, caissons, su
   const f = [], cl = [], N = 28, pt = (i, k) => { const q = (i / N - .5) * 2, a = q * 1.12, c = .013 * Math.sqrt(1 - .75 * q * q); return [Math.sin(a) * .058, Math.cos(a) * .05 - .012 + k * c * .12, k * c]; };
   for (let i = 0; i < N; i++) { const A = pt(i, -1), B = pt(i + 1, -1), C = pt(i, 1), D = pt(i + 1, 1), o = i < 4 || i >= N - 4 ? [.03, .06, .1] : i % 2 ? [.03, .2, .38] : [.05, .26, .46]; f.push(...A, ...B, ...C, ...B, ...D, ...C); for (let k = 0; k < 6; k++) cl.push(...o); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3)); voile.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
-  const L = []; for (let i = 2; i <= N - 2; i += 4) L.push(...pt(i, 0), i < N / 2 ? -.002 : .002, -.036, 0); const l = new THREE.BufferGeometry(); l.setAttribute('position', new THREE.Float32BufferAttribute(L, 3)); voile.add(new THREE.LineSegments(l, new THREE.LineBasicMaterial({ color: 0x14283a, transparent: true, opacity: .35 })));
+  const L = []; for (let i = 2; i <= N - 2; i += 4) L.push(...pt(i, 0), i < N / 2 ? -.002 : .002, -.036, 0); const l = new THREE.BufferGeometry(); l.setAttribute('position', new THREE.Float32BufferAttribute(L, 3)); voile.add(new THREE.LineSegments(l, new THREE.LineBasicMaterial({ color: 0x14283a, transparent: true, opacity: .8 })));
   const p = new THREE.Mesh(new THREE.SphereGeometry(.0045, 10, 8), new THREE.MeshBasicMaterial({ color: 0x14283a })); p.scale.set(1, 1.25, 1.6); p.position.y = -.04; voile.add(p); voile.visible = false; sc.add(voile);
+  // silhouette pleine, sombre bordée de blanc, lisible en plein soleil
+  for (const [e, z, c] of [[.0085, -.018, 0xffffff], [.005, -.015, 0x06223f]]) { const h = [], M = 28, q = (i, k) => { const u = (i / M - .5) * 2, a = u * (1.12 + e * 4), l = k * e * (1 - .55 * u * u); return [Math.sin(a) * (.058 + l), Math.cos(a) * (.05 + l) - .012, z]; }; for (let i = 0; i < M; i++) { const A = q(i, -1), B = q(i + 1, -1), C = q(i, 1), D = q(i + 1, 1); h.push(...A, ...B, ...C, ...B, ...D, ...C); }
+    const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(h, 3)); voile.add(new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }))); }
+  voile.scale.setScalar(.8);
 }
 const capG = new THREE.BufferGeometry(); capG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(61 * 3), 3));
 const ligne = new THREE.Line(capG, new THREE.LineBasicMaterial({ color: 0xffffff })); ligne.frustumCulled = false; ligne.visible = false; monde.add(ligne);
@@ -368,7 +372,7 @@ const plier = p => { $('bas').classList.toggle('plie', p); $('plier').setAttribu
 $('plier').onclick = () => plier(!$('bas').classList.contains('plie')); { let p = false; try { p = localStorage.getItem('plie') === '1'; } catch { } plier(p); }
 $('amp').onclick = () => { reel = !reel; try { localStorage.setItem('reel', reel ? '1' : '0'); } catch { } const a = E; viserAmpli(true); o.y *= E / a; };
 $('cfin').onclick = () => { $('chaine').hidden = true; };
-function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = false; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); voile.visible = v && !so; } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation. Touchez A, B ou C pour viser.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
+function mode(m) { S.mode = m; const v = m === 'vol'; $('mVol').setAttribute('aria-pressed', v); $('mCarte').setAttribute('aria-pressed', !v); $('vol').hidden = !v; $('bas').hidden = v; $('fiche').hidden = true; voile.visible = ligne.visible = v; vise.visible = bord.visible = entrees.visible = false; traj.visible = trajB.visible = v && soleil; ligne.visible = v && !soleil; if (ptsDeco) ptsDeco.visible = !v; if (!v) oublierChoix(); matCol.uniforms.vol.value = v ? 1 : 0; const so = v && soleil ? 1 : 0; document.body.classList.toggle('soleil', !!so); if (so !== U.soleil.value) { U.soleil.value = so; if (res) poserThermiques(); } sc.fog.near = v ? 25 : 300; sc.fog.far = v ? 260 : 900; $('lab').replaceChildren(); if (res) { teinter(); if (plan) { plan.material.opacity = v ? .1 : .22; plan.visible = !so; } } if (v) { if (!P) placerPilote(); info(gps === null ? heberge ? 'Simulation : tournez avec ◀ ▶.' : 'Simulation : dirigez la voile.' : ''); cv.init = false; } else if (gps !== null) arretGps(); taille(); }
 $('mVol').onclick = () => mode('vol'); $('mCarte').onclick = () => mode('carte');
 $('zone').onclick = () => { $('q').value = ''; chercher(); carteChaine(); }; let tr; for (const i of ['heure', 'mois']) $(i).oninput = () => { cancelAnimationFrame(tr); tr = requestAnimationFrame(recalc); };
 for (const [b, s] of [['g', -1], ['d', 1]]) { $(b).onpointerdown = e => { barre = s; $(b).setPointerCapture(e.pointerId); }; $(b).onpointerup = $(b).onpointercancel = () => barre = 0; $(b).oncontextmenu = e => e.preventDefault(); $(b).onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') barre = s; }; $(b).onkeyup = () => barre = 0; }
@@ -432,25 +436,35 @@ addEventListener('resize', taille); { const ro = new ResizeObserver(taille); ro.
 
 /* ---------- vue de vol ---------- */
 let tHud = 0, barreTuile = false;
-// Choix stratégique en cross : trois thermiques atteignables, A, B et C, comparables d'un coup d'œil ; on en touche un pour en faire sa cible
+// Choix stratégique en cross : trois thermiques atteignables, A, B et C, comparables d'un coup d'œil ; le cap tenu désigne la cible
 const slots = [null, null, null], LET = 'ABC'; let cible = null, routeC = null, ancre = null, tChoix = 0, resChoix = null, vuAide = false;
-const lignes = slots.map((_, i) => { const li = document.createElement('li'), b = document.createElement('button'); b.onclick = () => viser(i); li.append(b); li.hidden = true; $('liste').append(li); return b; });
+const lignes = slots.map((_, i) => { const li = document.createElement('li'), b = document.createElement('button'); li.append(b); li.hidden = true; $('liste').append(li); return b; });
 const vide = document.createElement('li'); vide.className = 'vide'; $('liste').append(vide);
-const etiq = slots.map((_, i) => { const e = document.createElement('div'); e.className = 'ch'; e.onclick = () => viser(i); return e; });
+const etiq = slots.map((_, i) => { const e = document.createElement('div'); e.className = 'ch'; return e; });
 const viseG = new THREE.BufferGeometry(); viseG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(41 * 6 * 3), 3)); const vise = new THREE.Mesh(viseG, new THREE.MeshBasicMaterial({ color: 0x14283a, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false })); vise.frustumCulled = false; vise.visible = false; vise.renderOrder = 4; monde.add(vise);
 const entG = new THREE.BufferGeometry(); entG.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); const entrees = new THREE.Points(entG, new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, color: 0xffffff, map: rond, alphaTest: .5, depthTest: false })); entrees.frustumCulled = false; entrees.visible = false; entrees.renderOrder = 5; monde.add(entrees);
-function viser(i) { cible = cible === i ? null : i; vuAide = true; tHud = 0; }
-function oublierChoix() { slots.fill(null); cible = null; routeC = null; ancre = null; resChoix = null; }
+// Cap tenu, lissé sur quelques secondes : en virage ou en spirale sa norme chute, et la cible ne change plus
+let tenu = null; function lisser(dt) { const a = P.cap * R; if (!tenu) tenu = [Math.sin(a), Math.cos(a)]; const f = 1 - Math.exp(-dt / 4); tenu[0] += (Math.sin(a) - tenu[0]) * f; tenu[1] += (Math.cos(a) - tenu[1]) * f; }
+// Cible déduite du cap, sans toucher l'écran ; elle n'est remplacée que par un thermique nettement mieux placé
+function viserAuto(act) {
+  const cap = Math.atan2(...tenu) / R; if (Math.hypot(...tenu) < .85 || Math.abs(((P.cap - cap + 900) % 360) - 180) > 15) return act; let m = null, a = null;
+  for (const t of res.th) { const d = Modele.atteindre(res, T, P, t), e = Math.abs(((d.cap - cap + 540) % 360) - 180); if (d.dist < 300 || d.dist > 10000 || d.etat === 'bas' || e > (t === act ? 45 : 35)) continue; const c = e + d.dist / 500 + (d.etat === 'juste' ? 8 : 0) + (t.kk7 ? 0 : 5) - t.vario * 3 - (t === act ? 8 : 0); if (!m || c < m.c) m = { t, c }; }
+  return m && m.t;
+}
+function oublierChoix() { slots.fill(null); cible = null; routeC = null; ancre = null; resChoix = null; tenu = null; }
 function majChoix() {
   // route suivie : direction du déplacement sur 600 m, insensible aux tours dans un thermique
   const [la, lo] = versLL(P.x, P.z); if (!ancre) { ancre = [la, lo]; routeC = P.cap; } const [ax, az] = versXZ(...ancre), dep = Math.hypot(P.x - ax, P.z - az); if (dep > 600) { routeC = (Math.atan2(P.x - ax, -(P.z - az)) / R + 360) % 360; ancre = [la, lo]; }
+  if (!tenu) lisser(0); if (Math.hypot(...tenu) > .95) routeC = (Math.atan2(...tenu) / R + 360) % 360;
   const maint = performance.now(), memes = (s, t) => { const [x, z] = versXZ(s.la, s.lo); return Math.hypot(t.x - x, t.z - z); };
-  if (resChoix !== res || maint - tChoix > 2500) {
-    if (resChoix !== res) for (let i = 0; i < 3; i++) if (slots[i]) { let b = null, m = 400; for (const t of res.th) { const d = memes(slots[i], t); if (d < m) { m = d; b = t; } } if (b) slots[i].t = b; else { slots[i] = null; if (cible === i) cible = null; } }
-    tChoix = maint; resChoix = res; const L = Modele.options(res, T, P, routeC, t => slots.some(s => s?.t === t)), garde = cible !== null ? slots[cible].t : null;
+  if (resChoix !== res) for (let i = 0; i < 3; i++) if (slots[i]) { let b = null, m = 400; for (const t of res.th) { const d = memes(slots[i], t); if (d < m) { m = d; b = t; } } if (b) slots[i].t = b; else { slots[i] = null; if (cible === i) cible = null; } }
+  const act = cible !== null ? slots[cible].t : null, garde = viserAuto(act);
+  if (resChoix !== res || garde !== act || maint - tChoix > 2500) {
+    tChoix = maint; resChoix = res; const L = Modele.options(res, T, P, routeC, t => slots.some(s => s?.t === t));
     const C = L.map(d => d.t).filter(t => !garde || (t !== garde && Math.hypot(t.x - garde.x, t.z - garde.z) > 800)); if (garde) C.unshift(garde); C.length = Math.min(3, C.length);
     for (let i = 0; i < 3; i++) if (slots[i] && !C.includes(slots[i].t)) slots[i] = null;
     for (const t of C) if (!slots.some(s => s?.t === t)) { const [a, b] = versLL(t.x, t.z); slots[slots.indexOf(null)] = { t, la: a, lo: b }; }
+    cible = garde ? slots.findIndex(s => s?.t === garde) : null;
     for (const s of slots) if (s) { const c = routeC * R, m = T.n * T.cell / 2 - 300, bord = Math.max(Math.abs(s.t.x + Math.sin(c) * 6000), Math.abs(s.t.z - Math.cos(c) * 6000)) > m; s.relais = Modele.relais(res, T, s.t, routeC); if (!s.relais && bord) s.relais = null; s.plus = bord; }
   }
   const E = entG.attributes.position.array; let ne = 0;
@@ -461,7 +475,7 @@ function majChoix() {
     b.setAttribute('aria-pressed', sel); b.className = !ici && (d.etat === 'bas' || d.etat === 'juste') ? 'al' : '';
     b.innerHTML = `<i style="background:${c};color:${ct}">${LET[i]}</i><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M15 2 L24 26 L15 20 L6 26Z" fill="currentColor" transform="rotate(${d.ecart.toFixed(0)} 15 15)"/></svg><span><b>${nf(d.dist / 1000, 1)} km</b> <em>${mot}</em><small>${s.relais ? `puis ${s.relais}${s.plus ? ' ou plus' : ''} à portée` : s.relais === null ? 'suite pas encore calculée' : 'rien à portée ensuite'}, ${s.t.kk7 ? 'point connu' : 'calcul seul'}</small></span><strong>+${nf(s.t.vario, 1)}<small>m/s</small></strong>`;
     if (U.soleil.value) b.parentNode.hidden = true;
-    e.innerHTML = `<b style="background:${c};color:${ct}">${LET[i]}</b>+${nf(s.t.vario, 1)}`; if (U.soleil.value) e.innerHTML = `<b>${LET[i]}</b><span>+${nf(s.t.vario, 1)}<small>${ici ? 'vous y êtes' : d.etat === 'bas' ? 'trop bas' : nf(d.dist / 1000, 1) + ' km'}</small></span>`; e.className = (sel ? 'ch un' : 'ch') + (!ici && d.etat !== 'ok' && d.etat !== 'haut' ? ' ju' : ''); e.l = 0; e.d = d; if (e.parentNode !== $('lab')) $('lab').append(e);
+    e.innerHTML = `<b style="background:${c};color:${ct}">${LET[i]}</b>+${nf(s.t.vario, 1)}`; if (U.soleil.value) e.innerHTML = `<span>+${nf(s.t.vario, 1)}<small>${ici ? 'vous y êtes' : d.etat === 'bas' ? 'trop bas' : nf(d.dist / 1000, 1) + ' km'}</small></span>`; e.className = (sel ? 'ch un' : 'ch') + (!ici && d.etat !== 'ok' && d.etat !== 'haut' ? ' ju' : ''); e.l = 0; e.d = d; if (e.parentNode !== $('lab')) $('lab').append(e);
     if (!ici && d.etat !== 'bas') E.set([d.x / K, d.arrivee / K, d.z / K], 3 * ne++);
   });
   entG.setDrawRange(0, ne); entG.attributes.position.needsUpdate = true;
@@ -477,8 +491,15 @@ function tracerCible() {
 }
 function ruban(d, G, gr, bas, trou) {
   const A = G.attributes.position.array, dx = d.x - P.x, dz = d.z - P.z, l = Math.hypot(dx, dz), y = f => (P.alt + (d.arrivee - P.alt) * f) / K - .03 - bas * .1; let k = 0;
-  for (let i = 0; i < 41; i++) { const f = i / 41, g = f + (trou || 1) / 41, w = q => (.006 + q * l / K * .0035) * gr, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
+  for (let i = 0; i < 41; i++) { const f = i / 41, g = f + (trou || 1) / 41, w = q => (.5 + q * l / K * .6) * .0026 * gr, p = (q, s) => { A[k++] = (P.x + dx * q) / K - dz / l * w(q) * s; A[k++] = y(q); A[k++] = (P.z + dz * q) / K + dx / l * w(q) * s; }; p(f, -1); p(g, -1); p(f, 1); p(g, -1); p(g, 1); p(f, 1); }
   G.attributes.position.needsUpdate = true;
+}
+// Trajectoire au cap tenu : ruban plein, noir bordé de blanc, posé sur la descente à finesse 8
+const ruT = (c, o) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(60 * 18), 3)); const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, depthWrite: false })); m.frustumCulled = false; m.visible = false; m.renderOrder = o; monde.add(m); return m; }, trajB = ruT(0xffffff, 6), traj = ruT(0x0b57d0, 7);
+function tracerTraj() {
+  const L = capG.attributes.position.array, n = capG.drawRange.count, a = P.cap * R, nx = Math.cos(a), nz = Math.sin(a), ox = P.x / K - L[0], oy = P.alt / K - .04 - L[1], oz = P.z / K - L[2];
+  for (const [m, g] of [[trajB, .0125], [traj, .0075]]) { const A = m.geometry.attributes.position.array; let k = 0; const p = (i, s) => { const w = (.5 + i * .9) * g, x = L[i * 3] + ox, z = L[i * 3 + 2] + oz; A[k++] = x + nx * w * s; A[k++] = L[i * 3 + 1] + oy; A[k++] = z + nz * w * s; };
+    for (let i = 0; i < n - 1; i++) { p(i, -1); p(i + 1, -1); p(i, 1); p(i + 1, -1); p(i + 1, 1); p(i, 1); } m.geometry.setDrawRange(0, k / 3); m.geometry.attributes.position.needsUpdate = true; }
 }
 function hud() {
   const as = P.alt - T.alt(P.x, P.z), b = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
@@ -511,8 +532,8 @@ function image(t) {
     if (P.reel) { const q = P.cible, f = 1 - Math.exp(-dt * 2.5); P.x += (q.x - P.x) * f; P.z += (q.z - P.z) * f; P.alt += (q.alt - P.alt) * f; P.cap = (P.cap + (((q.cap - P.cap + 540) % 360) - 180) * f + 360) % 360; if (Date.now() - P.recu > 15000) info('Signal GPS perdu, dernière position affichée.'); } else if (!P.pose) { for (let i = 0; i < vit; i++) voler(dt); if (!chargement && !barreTuile && Math.max(Math.abs(P.x), Math.abs(P.z)) > 7500) { const [a, b] = versLL(P.x, P.z), [c, d] = borner(a, b); if (Math.abs(c - T.lat) > .01 || Math.abs(d - T.lon) > .01) recentrer(a, b).catch(e => { console.warn(e); barreTuile = true; }); } } if (P.pose && !P.reel && gps === null) { info('Posé. Touchez Carte puis Vol pour repartir.'); }
     const a = P.cap * R, rx = P.x / K, ry = P.alt / K * E, rz = P.z / K; voile.position.set(rx, ry, rz); voile.rotation.set(0, -a, barre * -.45);
     if (!cv.init) { cv.init = true; cv.a = a; cv.az = cv.el = 0; } let da = ((a - cv.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI; cv.a += da * Math.min(1, dt * 2.5); if (!doigts.size) { cv.az *= 1 - Math.min(1, dt * .8); cv.el *= 1 - Math.min(1, dt * .8); }
-    const b = cv.a + cv.az, D = .5, e = .26 + cv.el; cam.position.set(rx - Math.sin(b) * D * Math.cos(e), ry + D * Math.sin(e) + .02, rz + Math.cos(b) * D * Math.cos(e)); const g = T.alt(cam.position.x * K, cam.position.z * K) / K * E + .12; if (cam.position.y < g) cam.position.y = g; cam.near = .05; cam.lookAt(rx + Math.sin(b) * 2, ry + .22 - 2 * Math.tan(cv.el * .8), rz - Math.cos(b) * 2); cam.updateProjectionMatrix();
-    if (t - tHud > 400) { tHud = t; hud(); } tracerCible();
+    const b = cv.a + cv.az, D = .5, e = (innerHeight > innerWidth ? .33 : .26) + cv.el; cam.position.set(rx - Math.sin(b) * D * Math.cos(e), ry + D * Math.sin(e) + .02, rz + Math.cos(b) * D * Math.cos(e)); const g = T.alt(cam.position.x * K, cam.position.z * K) / K * E + .12; if (cam.position.y < g) cam.position.y = g; cam.near = .05; cam.lookAt(rx + Math.sin(b) * 2, ry + .22 - 2 * Math.tan(cv.el * .8), rz - Math.cos(b) * 2); cam.updateProjectionMatrix();
+    lisser(dt * (P.reel ? 1 : vit)); if (t - tHud > 400) { tHud = t; hud(); } tracerCible(); tracerTraj();
   } else { cam.near = 1; cam.position.set(o.x + Math.sin(o.a) * Math.cos(o.e) * o.d, o.y + Math.sin(o.e) * o.d, o.z + Math.cos(o.a) * Math.cos(o.e) * o.d); const g = T.alt(cam.position.x * K, cam.position.z * K) / K * E + 2; if (cam.position.y < g) cam.position.y = g; cam.lookAt(o.x, o.y, o.z); cam.updateProjectionMatrix(); }
   voute.position.copy(cam.position); voute.scale.setScalar(cam.far * .5); cam.updateMatrixWorld(); if (S.mode === 'vol') { const vus = []; for (const e of $('lab').children) {
       const q = e.p ? [e.p.x, e.p.y, e.p.z] : e.d.t.axe[12]; let [x, y, w] = ecran(q[0], q[1], q[2]); if (e.d && U.soleil.value) for (let k = 11; k > 2 && !(w < 1 && x > 34 && x < innerWidth - 34 && y > 150); k--) [x, y, w] = ecran(...e.d.t.axe[k]); const l = e.l || (e.l = e.offsetWidth), so = U.soleil.value, h = so ? e.h || (e.h = e.offsetHeight) : e.classList.contains('un') ? 36 : 28;
@@ -557,5 +578,5 @@ async function enregistrer(m, tout) {
   taille(); if (lieu) await charger(`p${(+lieu[0]).toFixed(3)},${(+lieu[1]).toFixed(3)}`, +lieu[0], +lieu[1], null, String(lieu[2])); else await charger('louron'); taille(); requestAnimationFrame(image);
   if (web) preparerWeb().catch(console.warn);
 })().catch(echec);
-window.__app = { rd, get DECOS() { return DECOS; }, allerDeco, borner, dansMassif, MASSIFS, recentrer, charger, versLL, convertir, urlMeteo, PTS, get T() { return T; }, get METEO() { return METEO; }, actualiser, S, get P() { return P; }, get res() { return res; }, get dev() { return devL; }, slots, viser, get cible() { return cible; }, get route() { return routeC; }, o };
+window.__app = { rd, get DECOS() { return DECOS; }, allerDeco, borner, dansMassif, MASSIFS, recentrer, charger, versLL, convertir, urlMeteo, PTS, get T() { return T; }, get METEO() { return METEO; }, actualiser, S, get P() { return P; }, get res() { return res; }, get dev() { return devL; }, slots, get cible() { return cible; }, get route() { return routeC; }, o };
 }
