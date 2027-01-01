@@ -49,7 +49,7 @@ const Vol = (() => {
   const z = (n, l) => String(Math.abs(Math.round(n))).padStart(l, '0'), alt = a => a == null ? '00000' : a < 0 ? '-' + z(a, 4) : z(Math.min(a, 99999), 5), jour = t => new Date(t).toISOString();
   const degre = (v, l, c) => { let m = Math.round(Math.abs(v) * 60000); return z(Math.floor(m / 60000), l) + z(m % 60000, 5) + c[v < 0 ? 1 : 0]; };
   function igc(P) {
-    const j = jour(P[0][0]), L = ['AXXXTHE', `HFDTEDATE:${j.slice(8, 10)}${j.slice(5, 7)}${j.slice(2, 4)},01`, 'HFPLTPILOTINCHARGE:', 'HFGTYGLIDERTYPE:', 'HFDTMGPSDATUM:WGS84', 'HFRFWFIRMWAREVERSION:1', 'HFFTYFRTYPE:Thermiques 3D']; let s = -1;
+    const j = jour(P[0][0]), L = ['AXXXTHE', `HFDTEDATE:${j.slice(8, 10)}${j.slice(5, 7)}${j.slice(2, 4)},01`, 'HFPLTPILOTINCHARGE:', 'HFGTYGLIDERTYPE:', 'HFDTMGPSDATUM:WGS84', 'HFRFWFIRMWAREVERSION:1', 'HFFTYFRTYPE:Thermaps']; let s = -1;
     for (const p of P) { const t = Math.floor(p[0] / 1000); if (t <= s) continue; s = t; L.push(`B${jour(p[0]).slice(11, 19).replace(/:/g, '')}${degre(p[1], 2, 'NS')}${degre(p[2], 3, 'EW')}A${alt(p[4])}${alt(p[3])}`); } return L.join('\r\n') + '\r\n';
   }
   return { analyseur, spirale, source, corriger, envol, bilan, igc };

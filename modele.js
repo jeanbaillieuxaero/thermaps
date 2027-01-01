@@ -180,6 +180,40 @@ const Modele = (() => {
     return { th, plafond, flux, fm, ombre: omb, soleil: s, neige, mois, kt, vent: { ms: Math.hypot(u, v), de: (Math.atan2(-u, -v) / R + 360) % 360, u, v }, wx };
   }
 
+  // Zones sous le vent, à titre indicatif. Derrière une crête, la zone abritée descend d'environ 1 m pour 7,5 m :
+  // haut = altitude de son sommet, abri = 0 à 1 selon son épaisseur et le vent à la crête (rien sous 4 m/s, maximum à 11 m/s)
+  function sousLeVent(T, wx) {
+    const { n, cell, h } = T, N = n * n, haut = new Float32Array(N), abri = new Float32Array(N), C = []; let fort = 0;
+    for (let z = 0; z <= 6000; z += 200) { const u = lire(wx.prof, z, 3), v = lire(wx.prof, z, 4), V = Math.hypot(u, v); C.push([V ? -u / V : 0, V ? v / V : 0, V]); }
+    const vit = z => C[clamp(Math.round(z / 200), 0, 30)];
+    for (let k = 0, p = 0; k < n; k++) for (let i = 0; i < n; i++, p++) {
+      const z0 = h[p], [dx, dz] = vit(z0 + 200); let m = z0, c = z0; for (let a = 1; a <= 50; a++) { const x = Math.round(i + dx * a), y = Math.round(k + dz * a); if (x < 0 || y < 0 || x >= n || y >= n) break; const q = h[y * n + x], s = q - a * cell * .133; if (s > m) { m = s; c = q; } }
+      haut[p] = m; const e = m - z0; if (e > 60) { const V = vit(c)[2]; abri[p] = clamp((e - 60) / 220, 0, 1) * clamp((V - 4) / 7, 0, 1) * (1 - .6 * clamp((e - 600) / 900, 0, 1)); }
+    }
+    flou(abri, n, 1, 1); for (let p = 0; p < N; p++) if (abri[p] > .3) fort++; return { haut, abri, part: fort / N };
+  }
+  const abrite = (T, a, x, z, alt) => { const i = clamp(Math.round(x / T.cell + T.n / 2 - .5), 0, T.n - 1), k = clamp(Math.round(z / T.cell + T.n / 2 - .5), 0, T.n - 1), p = k * T.n + i; return alt < a.haut[p] ? a.abri[p] : 0; };
+  // Axes des vallées : on fait couler l'eau sur le relief (inondation par priorité depuis les bords), les vallées sont là où elle se rassemble ;
+  // l'amont donne le sens de la brise montante. Calculé une fois par fenêtre
+  function vallees(T) {
+    const { n, h } = T, N = n * n, r = 24, G = [], aval = new Int32Array(N).fill(-2), z = Float32Array.from(h), ordre = new Int32Array(N), eau = new Float32Array(N).fill(1), amont = new Int32Array(N).fill(-1); let fait = 0;
+    const mettre = p => { let i = G.length; G.push(p); while (i) { const q = (i - 1) >> 1; if (z[G[q]] <= z[p]) break; G[i] = G[q]; i = q; } G[i] = p; }, oter = () => { const t = G[0], p = G.pop(), m = G.length; if (m) { let i = 0; for (; ;) { let c = 2 * i + 1; if (c >= m) break; if (c + 1 < m && z[G[c + 1]] < z[G[c]]) c++; if (z[G[c]] >= z[p]) break; G[i] = G[c]; i = c; } G[i] = p; } return t; };
+    for (let i = 0; i < n; i++) for (const p of [i, N - 1 - i, i * n, i * n + n - 1]) if (aval[p] === -2) { aval[p] = -1; mettre(p); }
+    while (G.length) { const p = oter(), i = p % n, k = (p / n) | 0; ordre[fait++] = p; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = i + a, y = k + b, q = y * n + x; if (x < 0 || y < 0 || x >= n || y >= n || aval[q] !== -2) continue; aval[q] = p; z[q] = Math.max(h[q], z[p] + .001); mettre(q); } }
+    for (let i = N - 1; i >= 0; i--) { const p = ordre[i], q = aval[p]; if (q < 0) continue; eau[q] += eau[p]; if (amont[q] < 0 || eau[p] > eau[amont[q]]) amont[q] = p; }
+    const S = []; for (let p = 0; p < N; p++) if (eau[p] > 1400) S.push(p); S.sort((a, b) => eau[b] - eau[a]); const L = [];
+    for (const p of S) { const i = p % n, k = (p / n) | 0; if (i < 6 || k < 6 || i > n - 7 || k > n - 7 || L.some(o => Math.hypot(o.i - i, o.k - k) < 17)) continue;
+      let haut = p, bas = p; for (let a = 0; a < 16; a++) { if (amont[haut] >= 0) haut = amont[haut]; if (aval[bas] >= 0) bas = aval[bas]; } const dx = haut % n - bas % n, dz = ((haut / n) | 0) - ((bas / n) | 0), l = Math.hypot(dx, dz); if (l < 10) continue;
+      let m = 0; for (let b = Math.max(0, k - r); b <= Math.min(n - 1, k + r); b += 3) for (let a = Math.max(0, i - r); a <= Math.min(n - 1, i + r); a += 3) m = Math.max(m, h[b * n + a]); const prof = m - h[p]; if (prof < 350) continue;
+      L.push({ i, k, x: (i - n / 2 + .5) * T.cell, z: (k - n / 2 + .5) * T.cell, sol: h[p], dx: dx / l, dz: dz / l, prof }); }
+    return L;
+  }
+  // Brise de vallée montante, en m/s : soleil reçu par les pentes, profondeur de la vallée et heure solaire (elle s'installe en fin de matinée, tombe le soir)
+  function brises(T, res, d) {
+    T.vallees ??= vallees(T); const H = d.getUTCHours() + d.getUTCMinutes() / 60 + T.lon / 15, heure = clamp((H - 9.5) / 4, 0, 1) * clamp((19 - H) / 2, 0, 1); let m = 0; for (let p = 0; p < res.fm.length; p += 37) m += res.fm[p]; m /= Math.ceil(res.fm.length / 37);
+    return T.vallees.map(v => ({ ...v, v: 7.5 * heure * clamp(m / 170, 0, 1.1) * clamp(v.prof / 1100, .35, 1.1) })).filter(v => v.v > 1.5);
+  }
+
   const position = (t, alt) => { const a = t.axe, f = clamp((alt - t.sol) / (t.plafond - t.sol), 0, 1) * 12, i = Math.min(11, f | 0), g = f - i; return [a[i][0] + (a[i + 1][0] - a[i][0]) * g, a[i][2] + (a[i + 1][2] - a[i][2]) * g]; };
 
   // Thermiques devant soi, classés selon gain, distance et écart au cap
@@ -217,6 +251,6 @@ const Modele = (() => {
     const y = t.plafond - 150, [x, z] = position(t, y); let n = 0; const Q = { x, z, alt: y };
     for (const u of res.th) { if (u === t || Math.hypot(u.x - t.x, u.z - t.z) < 1500) continue; const d = atteindre(res, T, Q, u); if (d.dist < 10000 && (d.etat === 'ok' || d.etat === 'juste') && Math.abs(((d.cap - route + 540) % 360) - 180) < 60) n++; } return n;
   }
-  return { apres, reglage, atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
+  return { sousLeVent, abrite, vallees, brises, apres, reglage, atteindre, options, relais, soleil, terrain, parcelle, rosee, meteoPrevue, meteoSaison, calculer, devant, position, lire, clamp, R, flou, moisDec };
 })();
 if (typeof module !== 'undefined') module.exports = Modele;

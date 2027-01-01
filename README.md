@@ -1,4 +1,4 @@
-# Carte des thermiques
+# Thermaps
 
 Carte 3D des thermiques probables pour le parapente en France, utilisable sans réseau. Prototype non commercial : ne pas s'y fier pour décider d'un vol.
 
