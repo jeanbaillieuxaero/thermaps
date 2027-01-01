@@ -69,7 +69,7 @@ details{font-size:14px;color:var(--mut)}summary{min-height:32px;cursor:pointer;c
 .soleil #dev{max-width:none;background:none;border-radius:0;padding:8px 10px 10px;pointer-events:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px}.soleil #cmd{pointer-events:auto}.soleil #dev ol{display:block}.soleil #dev p,.soleil #dev .vide{font-size:17px;font-weight:700;color:#000;background:#fff;border:3px solid #000;border-radius:10px;margin:0;line-height:1.2;padding:6px 10px;max-width:calc(100vw - 20px)}.soleil #dev p:empty{display:none}.soleil #cmd{margin:0;width:calc(100% - 92px)}.soleil #cmd button{white-space:nowrap;font-size:18px;padding:0 2px;background:#fff;color:#000;border:3px solid #000;font-weight:700;min-height:52px}.soleil #cmd button[aria-pressed=true]{background:#000;color:#fff}
 .soleil #lab .ch{background:#fff;color:#000;border:3px solid #000;border-radius:12px;font-size:21px;font-weight:700;line-height:1;padding:4px 8px;display:flex;align-items:center;gap:6px}.soleil #lab .ch b{min-width:32px;line-height:32px;border-radius:50%;margin:0;background:#000!important;color:#fff!important}.soleil #lab .ch small{display:block;font-size:14px;margin-top:2px}.soleil #lab .ch.ju{background:#ffd400}.soleil #lab .ch.un{background:#000;color:#fff;outline:3px solid #fff}.soleil #lab .ch.un b{background:#fff!important;color:#000!important}.soleil #lab .ch.un.ju small{color:#ffd400}
 .soleil #lab .som{background:#fffffff2;color:#000;font-size:17px;font-weight:700}
-.soleil.gps #cmd{display:none}.soleil.gps #dev{padding-bottom:72px}
+.soleil #dev #alerte{background:#ffd400}.soleil.gps #cmd{display:none}.soleil.gps #dev{padding-bottom:72px}
 @media(max-width:379px){.soleil #hud span{font-size:13px}.soleil #hud b{font-size:34px}.soleil #hud .va b{font-size:50px}}
 @media(max-height:520px){.soleil #hud{padding:3px}.soleil #hud .va b{font-size:40px}.soleil #hud b{font-size:28px}}
 [hidden]{display:none!important}
@@ -107,12 +107,12 @@ details{font-size:14px;color:var(--mut)}summary{min-height:32px;cursor:pointer;c
 </section>
 <section id="vol" hidden>
  <div id="hud"></div>
- <div id="dev"><p id="info" role="status"></p><p id="cap" hidden></p><ol id="liste"></ol>
+ <div id="dev"><p id="alerte" role="alert" hidden></p><p id="info" role="status"></p><p id="cap" hidden></p><ol id="liste"></ol>
  <div id="cmd"><button id="g" aria-label="Tourner à gauche">◀</button><button id="d" aria-label="Tourner à droite">▶</button><button id="vit">×1</button><button id="gps" aria-pressed="false">GPS</button></div></div>
 </section>
 <section id="regions" role="dialog" aria-modal="true" aria-labelledby="rT" hidden>
  <div class="et"><h2 id="rT">Cartes hors réseau</h2><button id="rfin" aria-label="Fermer">×</button></div>
- <p>Enregistrez en Wi-Fi les régions où vous volez. Ensuite, seule la météo demande du réseau : ouvrez votre décollage avant de partir pour garder la prévision du jour.</p>
+ <p>Enregistrez en Wi-Fi les régions où vous volez. La météo d’aujourd’hui et de demain est enregistrée avec, pour toute la région, et se renouvelle quand l’appli est ouverte avec du réseau. Avant de partir en cross, attendez « cartes et météo prêtes ».</p>
  <ul id="rl"></ul><p id="re" role="status"></p><p id="rp"></p>
 </section>
 <section id="chaine" role="dialog" aria-modal="true" aria-label="Choisir un endroit" hidden>

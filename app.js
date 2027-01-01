@@ -227,7 +227,7 @@ window.__baro = (alt, vs, cale) => { baro = { alt, vs, cale, t: Date.now() }; if
 window.__gps = p => { if (gps !== null) surFix(p).catch(echec); };
 window.__refus = c => { info({ refus: 'Position refusée. Autorisez la position précise dans les réglages de l’appli.', eteint: 'Le GPS du téléphone est éteint. Activez la localisation.', absent: 'Ce téléphone n’a pas de GPS.' }[c]); if (c !== 'eteint') { arretGps(); } };
 window.__retour = () => { if (!$('regions').hidden) { $('regions').hidden = true; return true; } if (!$('chaine').hidden) { $('chaine').hidden = true; return true; } if (!$('ema').hidden) { fermerE(); return true; } if (S.mode === 'vol') { mode('carte'); return true; } return false; };
-function arretGps() { if (natif) natif.arreter(); else if (gps !== null) navigator.geolocation.clearWatch(gps); baro = null; horsZone = false; $('cap').hidden = true; gps = null; dernier = null; P.reel = false; $('gps').setAttribute('aria-pressed', false); verrou?.release?.().catch(() => { }); verrou = null; boutons(); }
+function arretGps() { if (natif) natif.arreter(); else if (gps !== null) navigator.geolocation.clearWatch(gps); baro = null; horsZone = false; $('cap').hidden = $('alerte').hidden = true; gps = null; dernier = null; P.reel = false; $('gps').setAttribute('aria-pressed', false); verrou?.release?.().catch(() => { }); verrou = null; boutons(); }
 $('gps').onclick = () => {
   if (gps !== null) { arretGps(); info('Simulation'); return; }
   if (natif) { gps = 'natif'; info(natif.baro() ? 'Recherche de la position…' : 'Pas de baromètre sur ce téléphone, vario calculé par GPS. Recherche de la position…'); $('gps').setAttribute('aria-pressed', true); natif.demarrer(); maintenant(); boutons(); return; }
@@ -237,7 +237,7 @@ $('gps').onclick = () => {
   navigator.wakeLock?.request('screen').then(v => verrou = v).catch(() => { }); maintenant(); boutons();
 };
 function maintenant() { const j = fmtC.format(new Date()), h = heureLoc(new Date()); if (joursDispo().includes(j)) S.jour = j; else { S.jour = null; $('mois').value = new Date().getMonth(); } $('heure').value = clamp(h, 8, 20); chips(); recalc(); }
-setInterval(() => { if (gps !== null) { maintenant(); actualiser(S.zone); } }, 3e5);
+setInterval(() => { if (gps !== null) { maintenant(); actualiser(S.zone); } autoPrev(); }, 3e5);
 const boutons = () => { document.body.classList.toggle('gps', gps !== null); for (const b of ['g', 'd', 'vit']) $(b).hidden = gps !== null; };
 const heberge = window.top === window, web = !natif && heberge && isSecureContext && !!navigator.serviceWorker && !/claude/.test(location.hostname); $('gps').hidden = !heberge; // GPS bloqué dans une page intégrée
 const info = t => { $('info').textContent = t; $('info').hidden = !t; };
@@ -256,7 +256,7 @@ async function octets(y, x, L = 'b') {
 }
 // Ouvre les données d'un massif ; celles des massifs déjà ouverts restent en mémoire
 async function ouvrirMassif(m) {
-  if (MA === m) return; const M = MASSIFS[m], D = M.dos; M.d = M.d || await Promise.all([lireJson(D + '/index.json'), lireJson(D + '/kk7.json'), lireGz(D + '/climat.gz').then(r => r.json()), lireGz(D + '/meteo.gz').then(r => r.json()), lireGz(D + '/noms.gz').then(r => r.json()).catch(() => ({ s: [], c: [], v: [] }))]); [IX, KK7, CLIMAT, GRILLE, NOMS] = M.d; MA = m;
+  if (MA === m) return; const M = MASSIFS[m], D = M.dos; M.d = M.d || await Promise.all([lireJson(D + '/index.json'), lireJson(D + '/kk7.json'), lireGz(D + '/climat.gz').then(r => r.json()), lireGz(D + '/meteo.gz').then(r => r.json()), lireGz(D + '/noms.gz').then(r => r.json()).catch(() => ({ s: [], c: [], v: [] }))]); [IX, KK7, CLIMAT, GRILLE, NOMS] = M.d; MA = m; REG = await lirePrev(m); if (INV) resumer().then(autoPrev);
   $('cimg').src = D + '/carte.jpg'; $('cpts').innerHTML = DECOS.filter(d => dansMassif(m, d[0], d[1])).map(d => { const [x, y] = versXY(d[0], d[1]); return `<i style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"></i>`; }).join(''); $('cc').classList.toggle('haut', IX.ny > IX.nx); for (const b of $('cm').children) b.setAttribute('aria-pressed', b.value === m);
   $('cle').textContent = KK7.length ? 'Colonne nette : point connu des pilotes. Colonne pâle : calcul seul. Rond blanc : décollage.' : `${M.nom} : calcul seul pour l’instant, sans points connus des pilotes, donc moins fiable. Rond blanc : décollage.`;
 }
@@ -281,7 +281,10 @@ async function photographier(r0, c0, n, s) {
   try { await Promise.all(J); } catch (e) { console.warn(e); return null; } return nb ? c : null;
 }
 // Point de grille le plus proche parmi ceux du massif
-const grilleProche = (la, lo) => { const k = `${(Math.round(la * 4) / 4).toFixed(2)},${(Math.round(lo * 4) / 4).toFixed(2)}`; if (GRILLE.grille[k]) return k; let b = null, m = 1e9; for (const q in GRILLE.grille) { const [a, o] = q.split(',').map(Number), d = Math.hypot(a - la, (o - lo) * .7); if (d < m) { m = d; b = q; } } return b; };
+let REG = null, PREV = null, prevEchec = 0, prevQuota = false; const grilleProche = (la, lo, GR = GRILLE.grille) => { const k = `${(Math.round(la * 4) / 4).toFixed(2)},${(Math.round(lo * 4) / 4).toFixed(2)}`; if (GR[k]) return k; let b = null, m = 1e9; for (const q in GR) { const [a, o] = q.split(',').map(Number), d = Math.hypot(a - la, (o - lo) * .7); if (d < m) { m = d; b = q; } } return b; };
+// Prévision de départ d'un endroit : celle enregistrée pour toute la région si elle court encore, sinon celle livrée avec les cartes
+const valable = p => !!p && Object.values(p.grille).some(h => Date.parse(h[h.length - 1].t) > Date.now() - 36e5);
+const meteoDe = (la, lo) => valable(REG) ? { run: REG.run, direct: true, region: true, heures: REG.grille[grilleProche(la, lo, REG.grille)] } : { run: GRILLE.run, heures: GRILLE.grille[grilleProche(la, lo)] };
 async function fenetre(id, nom, la, lo) {
   [la, lo] = borner(la, lo); const n = 320, s = IX.s, r0 = Math.round((IX.lat1 - la) / IX.dla) - n / 2, c0 = Math.round((lo - IX.lon0) / IX.dlo) - n / 2, h = new Float32Array(n * n), lc = new Uint8Array(n * n), J = [], N = 2 * n, hf = new Float32Array(N * N), lf = new Uint8Array(N * N);
   for (let y = Math.floor(r0 / s); y <= Math.floor((r0 + n - 1) / s); y++) for (let x = Math.floor(c0 / s); x <= Math.floor((c0 + n - 1) / s); x++) J.push(tuile(y, x).then(t => { for (let r = Math.max(r0, y * s); r < Math.min(r0 + n, y * s + s); r++) for (let c = Math.max(c0, x * s); c < Math.min(c0 + n, x * s + s); c++) { const p = (r - r0) * n + c - c0, q = (r - y * s) * s + c - x * s; h[p] = t.h[q]; lc[p] = t.lc[q]; } }), tuileFine(y, x).then(t => { const S = 2 * s; for (let r = Math.max(2 * r0, y * S); r < Math.min(2 * r0 + N, y * S + S); r++) { const a = Math.max(2 * c0, x * S), b = Math.min(2 * c0 + N, x * S + S), p = (r - 2 * r0) * N + a - 2 * c0, q = (r - y * S) * S + a - x * S; hf.set(t.h.subarray(q, q + b - a), p); lf.set(t.lc.subarray(q, q + b - a), p); } }));
@@ -309,15 +312,15 @@ function recalc() {
   $('msg').textContent = m.join(' ');
   $('ouvrirE').hidden = !S.jour; if (!$('ema').hidden) S.jour ? emagramme() : fermerE();
   $('src').textContent = S.jour ? `Prévision AROME de Météo-France, ${METEO[S.zone].direct ? 'reçue le' : 'calcul du'} ${new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, dateStyle: 'long', timeStyle: 'short' }).format(new Date(METEO[S.zone].run))}${METEO[S.zone].direct ? '.' : enDirect ? (S.erreurMeteo ? ', embarquée : la mise à jour en direct a échoué.' : ', embarquée, mise à jour en cours.') : ', figée à la mise en ligne.'}` : 'Saison type : médianes ERA5 de 2015 à 2021, sur les journées sans pluie et plus ensoleillées que la moyenne du mois.';
-  if (S.mode === 'vol' && !P) placerPilote();
+  if (S.mode === 'vol' && !P) placerPilote(); alerter();
 }
 /* AROME en direct (Open-Meteo), dans l'appli et sur un site hébergé : 9 points par zone, gardés pour le vol hors réseau */
-const NIV = [950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500], enDirect = !!natif || /^(?!.*claude).*$/.test(location.hostname) && location.protocol === 'https:' && window.top === window;
-function convertir(rep, T, maintenant) {
-  const n = rep.length, z = rep.map((_, i) => { const [x, y] = versXZ(...PTS(T)[i], T); let s = 0, c = 0; for (let a = -1300; a <= 1300; a += 325) for (let b = -1300; b <= 1300; b += 325) { s += T.alt(x + a, y + b); c++; } return s / c / 1000; }), zm = z.reduce((a, b) => a + b) / n, zz = z.reduce((a, b) => a + (b - zm) ** 2, 0), H = rep[0].hourly, out = [];
-  const moy = (k, i) => { let s = 0, c = 0; for (const r of rep) { const v = r.hourly[k]?.[i]; if (v != null) { s += v; c++; } } return c ? s / c : null; };
-  const droite = (k, i) => { const m = moy(k, i); let s = 0; rep.forEach((r, j) => s += (z[j] - zm) * (r.hourly[k][i] - m)); const p = zz > .001 ? s / zz : 0; return [m - p * zm, p]; };
-  const uv = (v, d, i) => { let u = 0, w = 0, c = 0; for (const r of rep) { const a = r.hourly[v]?.[i], b = r.hourly[d]?.[i]; if (a != null && b != null) { u -= a * Math.sin(b * R); w -= a * Math.cos(b * R); c++; } } return c ? [u / c, w / c] : [null, null]; };
+const NIV = [950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500], enDirect = !!natif || /^(?!.*claude).*$/.test(location.hostname) && (location.protocol === 'https:' || location.hostname === 'localhost') && window.top === window;
+function convertir(rep, T, maintenant, alts, w = rep.map(() => 1)) {
+  const W = w.reduce((a, b) => a + b), z = alts || rep.map((_, i) => { const [x, y] = versXZ(...PTS(T)[i], T); let s = 0, c = 0; for (let a = -1300; a <= 1300; a += 325) for (let b = -1300; b <= 1300; b += 325) { s += T.alt(x + a, y + b); c++; } return s / c / 1000; }), zm = z.reduce((a, b, j) => a + b * w[j], 0) / W, zz = z.reduce((a, b, j) => a + w[j] * (b - zm) ** 2, 0), H = rep[0].hourly, out = [];
+  const moy = (k, i) => { let s = 0, c = 0; rep.forEach((r, j) => { const v = r.hourly[k]?.[i]; if (v != null) { s += v * w[j]; c += w[j]; } }); return c ? s / c : null; };
+  const droite = (k, i) => { const m = moy(k, i); let s = 0; rep.forEach((r, j) => s += w[j] * (z[j] - zm) * (r.hourly[k][i] - m)); let p = zz > .001 ? s / zz : 0; if (alts && k[0] === 't') p = clamp(p, -9.8, 4); return [m - p * zm, p]; };
+  const uv = (v, d, i) => { let u = 0, q = 0, c = 0; rep.forEach((r, j) => { const a = r.hourly[v]?.[i], b = r.hourly[d]?.[i]; if (a != null && b != null) { u -= w[j] * a * Math.sin(b * R); q -= w[j] * a * Math.cos(b * R); c += w[j]; } }); return c ? [u / c, q / c] : [null, null]; };
   H.time.forEach((t, i) => { const h = +t.slice(11, 13); if (h < 6 || h > 19 || rep.some(r => r.hourly.temperature_2m[i] == null || r.hourly.temperature_850hPa[i] == null || r.hourly.relative_humidity_2m[i] == null)) return;
     const [t0, tz] = droite('temperature_2m', i), [rh0, rhz] = droite('relative_humidity_2m', i), [u10, v10] = uv('wind_speed_10m', 'wind_direction_10m', i);
     const p = NIV.map(l => [moy(`geopotential_height_${l}hPa`, i), moy(`temperature_${l}hPa`, i), moy(`relative_humidity_${l}hPa`, i), ...uv(`wind_speed_${l}hPa`, `wind_direction_${l}hPa`, i)]); if (p.some(l => l.some(v => v == null))) return;
@@ -325,16 +328,42 @@ function convertir(rep, T, maintenant) {
   return { run: maintenant, direct: true, heures: out };
 }
 const PTS = T => { const L = []; for (const a of [-.075, 0, .075]) for (const b of [-.1, 0, .1]) L.push([T.lat + a, T.lon + b]); return L; };
-const urlMeteo = T => { const v = ['temperature_2m', 'relative_humidity_2m', 'shortwave_radiation', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'precipitation', 'wind_gusts_10m', 'wind_speed_10m', 'wind_direction_10m']; for (const l of NIV) for (const k of ['temperature', 'relative_humidity', 'geopotential_height', 'wind_speed', 'wind_direction']) v.push(`${k}_${l}hPa`); const p = PTS(T); return `https://api.open-meteo.com/v1/forecast?latitude=${p.map(q => q[0].toFixed(3))}&longitude=${p.map(q => q[1].toFixed(3))}&elevation=${p.map(() => 'nan')}&models=meteofrance_arome_france0025&forecast_days=3&timezone=GMT&wind_speed_unit=ms&hourly=${v}`; };
+const urlPoints = (p, jours) => { const v = ['temperature_2m', 'relative_humidity_2m', 'shortwave_radiation', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'precipitation', 'wind_gusts_10m', 'wind_speed_10m', 'wind_direction_10m']; for (const l of NIV) for (const k of ['temperature', 'relative_humidity', 'geopotential_height', 'wind_speed', 'wind_direction']) v.push(`${k}_${l}hPa`); return `https://api.open-meteo.com/v1/forecast?latitude=${p.map(q => q[0].toFixed(3))}&longitude=${p.map(q => q[1].toFixed(3))}&elevation=${p.map(() => 'nan')}&models=meteofrance_arome_france0025&forecast_days=${jours}&timezone=GMT&wind_speed_unit=ms&hourly=${v}`; };
+const urlMeteo = T => urlPoints(PTS(T), 3);
 // Prévisions reçues, gardées dans le téléphone ; on reprend la plus proche quand il n'y a pas de réseau
 const gardees = () => { try { return JSON.parse(localStorage.getItem('arome')) || []; } catch { return []; } };
 const proche = (F, km) => { let b = null; for (const g of gardees()) { const d = Math.hypot((g.lon - F.lon) * 81.5, (g.lat - F.lat) * 111); if (d < km && Date.parse(g.m.heures[g.m.heures.length - 1].t) > Date.now() - 36e5 && (!b || d + (Date.now() - Date.parse(g.m.run)) / 36e5 * 3 < b[0])) b = [d + (Date.now() - Date.parse(g.m.run)) / 36e5 * 3, g, d]; } return b; };
+function poser(z, m) { if (!METEO[z]) return; if (METEO[z].direct && Date.parse(m.run) <= Date.parse(METEO[z].run)) return; METEO[z] = m; if (S.zone !== z) return; const j = joursDispo(), a = fmtC.format(new Date()); if (gps !== null) return maintenant(); if (S.jour && !j.includes(S.jour)) S.jour = null; if (!S.jour && !S.choisi) S.jour = j.find(x => x >= a) || null; chips(); recalc(); }
 async function actualiser(z) {
   if (!enDirect) return; const T0 = T, pr = proche(T0, 40), c = pr?.[1].m;
-  const poser = m => { if (!METEO[z]) return; if (METEO[z].direct && Date.parse(m.run) <= Date.parse(METEO[z].run)) return; METEO[z] = m; if (S.zone !== z) return; const j = joursDispo(), a = fmtC.format(new Date()); if (gps !== null) return maintenant(); if (S.jour && !j.includes(S.jour)) S.jour = null; if (!S.jour && !S.choisi) S.jour = j.find(x => x >= a) || null; chips(); recalc(); };
-  if (c?.heures?.length) poser(c); if (c && pr[2] < 15 && Date.now() - Date.parse(c.run) < 36e5) return;
-  try { const r = await fetch(urlMeteo(T0)); if (!r.ok) throw new Error('météo ' + r.status); const j = await r.json(), m = convertir(Array.isArray(j) ? j : [j], T0, new Date().toISOString()); if (!m.heures.length) throw new Error('prévision vide'); let L = [{ lat: T0.lat, lon: T0.lon, m }, ...gardees().filter(g => Math.hypot((g.lon - T0.lon) * 81.5, (g.lat - T0.lat) * 111) > 5)].slice(0, 20); while (L.length) try { localStorage.setItem('arome', JSON.stringify(L)); break; } catch { L = L.slice(0, L.length >> 1); } poser(m); S.erreurMeteo = null; } catch (e) { S.erreurMeteo = String(e); console.warn(e); if (S.zone === z) recalc(); }
+  if (gps !== null && METEO[z].region && Date.now() - Date.parse(METEO[z].run) < 144e5) return; // en vol, la prévision de la région suffit et ménage le quota
+  if (c?.heures?.length && (pr[2] < 15 || !METEO[z].region)) poser(z, c); if (c && pr[2] < 15 && Date.now() - Date.parse(c.run) < 36e5) return;
+  try { const r = await fetch(urlMeteo(T0)); if (!r.ok) throw new Error('météo ' + r.status); const j = await r.json(), m = convertir(Array.isArray(j) ? j : [j], T0, new Date().toISOString()); if (!m.heures.length) throw new Error('prévision vide'); let L = [{ lat: T0.lat, lon: T0.lon, m }, ...gardees().filter(g => Math.hypot((g.lon - T0.lon) * 81.5, (g.lat - T0.lat) * 111) > 5)].slice(0, 20); while (L.length) try { localStorage.setItem('arome', JSON.stringify(L)); break; } catch { L = L.slice(0, L.length >> 1); } poser(z, m); S.erreurMeteo = null; } catch (e) { S.erreurMeteo = String(e); console.warn(e); if (S.zone === z) recalc(); }
 }
+// Prévision du jour et du lendemain pour toute une région, gardée avec les cartes. Open-Meteo compte 6,5 appels par point et en accepte 600 par minute : on reste sous 540
+const clePrev = m => adresse('prevision/' + m + '.json'), lirePrev = async m => { if (!web) return null; try { const r = await (await caches.open('cartes')).match(clePrev(m)); return r ? await r.json() : null; } catch { return null; } };
+let filePrev = Promise.resolve(); const appels = []; async function quota(n) { for (; ;) { const t = Date.now(); while (appels.length && t - appels[0][0] > 61000) appels.shift(); if (appels.reduce((a, b) => a + b[1], 0) + n <= 540) { appels.push([t, n]); return; } await new Promise(f => setTimeout(f, 1000)); } }
+const dates = () => JSON.parse(localStorage.getItem('previsions') || '{}');
+async function enregistrerPrev(m) {
+  if (PREV || !web || !enDirect) return; PREV = { m, f: 0 }; const vue = () => { resumer(); if (!$('regions').hidden) listeRegions(); }; vue();
+  try {
+    let N = Object.keys((m === MA ? GRILLE : await lireGz(MASSIFS[m].dos + '/meteo.gz').then(r => r.json())).grille).map(k => k.split(',').map(Number)), pas = .25; if (N.length > 150) N = N.filter(([a, b]) => Math.abs(Math.round(a * 4) + Math.round(b * 4)) % 2 === 0);
+    const run = new Date().toISOString(), brut = new Map(), cle = (a, b) => `${a.toFixed(2)},${b.toFixed(2)}`;
+    for (let i = 0; i < N.length; i += 10) { const L = N.slice(i, i + 10); let r; for (let e = 0; ; e++) { await quota(L.length * 6.5); try { r = await fetch(urlPoints(L, 2)); } catch (x) { if (e > 1) throw x; await new Promise(f => setTimeout(f, 3000)); continue; } if (r.ok) break; if (r.status === 429 && /Daily|Hourly/.test(await r.text())) { PREV.quota = true; throw new Error('quota météo'); } if (e > 1) throw new Error('météo ' + r.status); await new Promise(f => setTimeout(f, r.status === 429 ? 61000 : 3000)); }
+      const j = await r.json(), A = Array.isArray(j) ? j : [j]; L.forEach((q, k) => brut.set(cle(...q), A[k])); PREV.f = (i + L.length) / N.length; vue(); }
+    const grille = {}, net = (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v;
+    for (const [a, b] of N) { const V = [], w = []; for (const i of [-1, 0, 1]) for (const k of [-1, 0, 1]) { const q = brut.get(cle(a + i * pas, b + k * pas)); if (q && isFinite(q.elevation)) { V.push(q); w.push([1, .35, .15][Math.abs(i) + Math.abs(k)]); } } if (!brut.get(cle(a, b))) continue; const h = V.length ? convertir(V, null, run, V.map(q => q.elevation / 1000), w).heures : []; if (h.length) grille[cle(a, b)] = h; }
+    if (Object.keys(grille).length < N.length / 2) throw new Error('prévision incomplète');
+    const p = { run, grille }, fin = Math.max(...Object.values(grille).map(h => Date.parse(h[h.length - 1].t))); await (await caches.open('cartes')).put(clePrev(m), new Response(JSON.stringify(p, net), { headers: { 'Content-Type': 'application/json' } })); prevEchec = 0; localStorage.setItem('previsions', JSON.stringify({ ...dates(), [m]: [run, fin] }));
+    if (m === MA) { REG = p; if (T && METEO[S.zone]) poser(S.zone, meteoDe(T.lat, T.lon)); }
+  } catch (e) { console.warn(e); prevEchec = Date.now(); prevQuota = !!PREV.quota; } finally { PREV = null; vue(); }
+}
+// Région enregistrée : sa prévision se renouvelle toute seule toutes les quatre heures, dès qu'il y a du réseau
+async function autoPrev() { if (!INV || !enDirect || PREV || enCours || navigator.onLine === false || Date.now() - prevEchec < 6e5 || (valable(REG) && Date.now() - Date.parse(REG.run) < 144e5)) return; if ((await etatRegion(MA)).complet) enregistrerPrev(MA); }
+addEventListener('online', () => { prevEchec = 0; autoPrev(); });
+const quand = t => new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(t));
+// En vol : dire clairement quand les thermiques affichés ne sont pas ceux du jour
+function alerter() { const a = Math.round((Date.now() - Date.parse(METEO[S.zone].run)) / 36e5), t = gps === null ? '' : !S.jour ? 'Pas de météo du jour : thermiques de saison.' : a >= 24 ? `Météo ancienne : prévision d’il y a ${a} h.` : ''; $('alerte').textContent = t; $('alerte').hidden = !t; }
 async function lireJson(u) { const r = await chercherFichier(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); }
 // Décollages de la fenêtre, en points blancs cerclés sur la carte
 let ptsDeco = null; const cercle = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.beginPath(); x.arc(16, 16, 11, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 6; x.strokeStyle = '#14283a'; x.stroke(); return new THREE.CanvasTexture(c); })();
@@ -356,9 +385,9 @@ function chercher() {
 $('q').oninput = chercher;
 async function charger(z, la, lo, suivre, nom) {
   if (!suivre) $('att').hidden = false; if (CENTRES[z]) [la, lo] = CENTRES[z]; await ouvrirMassif(massifPour(z, la, lo)); const F = await fenetre(z, ZONES[z] || nom || (gps !== null ? 'Ma position' : nomLieu(la, lo)), la, lo);
-  T = F; S.zone = z; if (!METEO[z]) { for (const k of Object.keys(METEO)) if (k !== z) delete METEO[k]; METEO[z] = { run: GRILLE.run, heures: GRILLE.grille[grilleProche(T.lat, T.lon)] }; }
+  T = F; S.zone = z; if (!METEO[z]) { for (const k of Object.keys(METEO)) if (k !== z) delete METEO[k]; METEO[z] = meteoDe(T.lat, T.lon); }
   $('zone').textContent = T.nom; if (gps === null && !suivre) try { localStorage.setItem('lieu', JSON.stringify([T.lat, T.lon, T.nom])); } catch { }
-  lieux = null; poserDecos(); if (suivre) suivre(); else { P = null; oublierChoix(); } if (S.jour && !joursDispo().includes(S.jour)) S.jour = null; poserRelief(); viserAmpli(!suivre || S.mode !== 'vol'); chips(); recalc(); if (!suivre) vueInitiale(); $('att').hidden = true; actualiser(z);
+  lieux = null; poserDecos(); if (suivre) suivre(); else { P = null; oublierChoix(); } if (gps !== null) { const a = fmtC.format(new Date()); S.jour = joursDispo().includes(a) ? a : null; if (!S.jour) $('mois').value = new Date().getMonth(); } else if (S.jour && !joursDispo().includes(S.jour)) S.jour = null; poserRelief(); viserAmpli(!suivre || S.mode !== 'vol'); chips(); recalc(); if (!suivre) vueInitiale(); $('att').hidden = true; actualiser(z);
 }
 // Choix d'un endroit sur la carte de la chaîne
 function carteChaine(garder) {
@@ -552,30 +581,33 @@ const adresse = f => new URL(f, location.href).href;
 // Vérifie chaque fichier : le téléphone peut en effacer
 async function etatRegion(m) { const c = await caches.open('cartes'), k = new Set((await c.keys()).map(r => r.url)), n = INV[m].fichiers.filter(f => k.has(adresse(f[0]))).length, v = JSON.parse(localStorage.getItem('regions') || '{}')[m]; return { n, total: INV[m].fichiers.length, complet: n === INV[m].fichiers.length, ancien: n > 0 && !!v && v !== INV[m].v }; }
 async function preparerWeb() {
-  await navigator.serviceWorker.register('sw.js'); INV = await lireJson('cartes.json'); $('hors').hidden = false; $('hors').onclick = () => { $('regions').hidden = false; listeRegions(); }; $('rfin').onclick = () => { $('regions').hidden = true; }; await resumer();
+  await navigator.serviceWorker.register('sw.js'); INV = await lireJson('cartes.json'); $('hors').hidden = false; $('hors').onclick = () => { $('regions').hidden = false; listeRegions(); }; $('rfin').onclick = () => { $('regions').hidden = true; }; await resumer(); setTimeout(autoPrev, 4000);
 }
-async function resumer() { const E = await Promise.all(Object.keys(INV).map(etatRegion)), n = E.filter(e => e.complet).length; $('hors').textContent = n ? `Cartes hors réseau : ${n} région${n > 1 ? 's' : ''} sur ${E.length}` : 'Enregistrer des cartes'; }
+async function resumer() {
+  if (!INV) return; const E = await Promise.all(Object.keys(INV).map(etatRegion)), n = E.filter(e => e.complet).length, k = MA && E[Object.keys(INV).indexOf(MA)]?.complet, nom = MA && MASSIFS[MA].nom;
+  $('hors').textContent = k ? PREV?.m === MA ? `${nom} : météo ${Math.round(PREV.f * 100)} %` : valable(REG) ? `${nom} : cartes et météo prêtes` : `${nom} : cartes prêtes, météo à enregistrer` : n ? `Cartes hors réseau : ${n} région${n > 1 ? 's' : ''} sur ${E.length}` : 'Enregistrer des cartes';
+}
 async function listeRegions() {
   const p = await navigator.storage?.persisted?.().catch(() => false), pret = !!(await caches.keys()).find(k => k.startsWith('appli-')), L = [];
   for (const m in INV) { const e = await etatRegion(m), li = document.createElement('li'), t = document.createElement('div'), b = document.createElement('button'), a = enCours?.m === m; t.innerHTML = `<b>${MASSIFS[m].nom}</b><span></span>`; t.lastChild.textContent = a ? `${Math.round(enCours.fait / INV[m].octets * 100)} % reçu` : e.complet ? (e.ancien ? 'Enregistrée, mise à jour disponible' : 'Enregistrée et vérifiée') : e.n ? `Incomplète : ${e.n} fichiers sur ${e.total}` : mo(INV[m].octets); if (e.complet && !a) t.lastChild.className = 'ok'; else if (e.n && !a) t.lastChild.className = 'non';
-    b.textContent = a ? 'Arrêter' : e.complet && !e.ancien ? 'Effacer' : e.n && !e.ancien ? 'Compléter' : e.ancien ? 'Mettre à jour' : 'Enregistrer'; b.disabled = !!enCours && !a; b.onclick = () => a ? enCours.stop.abort() : e.complet && !e.ancien ? effacer(m) : enregistrer(m, e.ancien); li.append(t, b); L.push(li); }
+    b.textContent = a ? 'Arrêter' : e.complet && !e.ancien ? 'Effacer' : e.n && !e.ancien ? 'Compléter' : e.ancien ? 'Mettre à jour' : 'Enregistrer'; b.disabled = !!enCours && !a; b.onclick = () => a ? enCours.stop.abort() : e.complet && !e.ancien ? effacer(m) : enregistrer(m, e.ancien); li.append(t, b); if (e.complet && !a) { const D = m === MA ? valable(REG) && [REG.run] : (d => d && d[1] > Date.now() - 36e5 && d)(dates()[m]), x = document.createElement('span'), y = document.createElement('button'), ici = PREV?.m === m; x.textContent = ici ? `Météo : ${Math.round(PREV.f * 100)} % reçu` : D ? `Météo enregistrée ${quand(D[0])}` : 'Météo du jour pas enregistrée'; x.className = ici ? '' : D ? 'ok' : 'non'; y.textContent = 'Météo'; y.setAttribute('aria-label', 'Enregistrer la météo, ' + MASSIFS[m].nom); y.disabled = !!PREV; y.onclick = () => enregistrerPrev(m).then(() => { if (prevEchec) $('re').textContent = prevQuota ? 'Le service météo a atteint sa limite de demandes gratuites. Réessayez plus tard.' : 'La météo n’a pas pu être enregistrée. Vérifiez le réseau et réessayez.'; }); li.append(x, y); x.classList.add('pv'); } L.push(li); }
   $('rl').replaceChildren(...L); $('rp').textContent = !pret ? 'L’appli elle-même n’est pas encore enregistrée. Gardez le réseau et rouvrez cette liste dans un instant.' : p ? 'Le téléphone s’est engagé à garder ces cartes.' : 'Le téléphone peut effacer ces cartes s’il manque de place. Rouvrez cette liste avant chaque vol pour vérifier.';
 }
-async function effacer(m) { const c = await caches.open('cartes'); for (const f of INV[m].fichiers) await c.delete(adresse(f[0])); const v = JSON.parse(localStorage.getItem('regions') || '{}'); delete v[m]; localStorage.setItem('regions', JSON.stringify(v)); await resumer(); listeRegions(); }
+async function effacer(m) { const c = await caches.open('cartes'); for (const f of INV[m].fichiers) await c.delete(adresse(f[0])); await c.delete(clePrev(m)); if (m === MA) REG = null; const v = JSON.parse(localStorage.getItem('regions') || '{}'); delete v[m]; localStorage.setItem('regions', JSON.stringify(v)); await resumer(); listeRegions(); }
 async function enregistrer(m, tout) {
   if (enCours) return; enCours = { m, fait: 0, stop: new AbortController() }; navigator.storage?.persist?.().catch(() => { }); $('re').textContent = ''; listeRegions(); let vu = 0;
   try {
     const c = await caches.open('cartes'), k = new Set((await c.keys()).map(r => r.url)), file = INV[m].fichiers.slice(), un = async () => { for (let f; f = file.shift();) { if (tout || !k.has(adresse(f[0]))) { const r = await fetch(f[0] + '?direct=' + INV[m].v, { signal: enCours.stop.signal }); if (!r.ok) throw new Error(f[0] + ' ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength !== f[1]) throw new Error('fichier incomplet ' + f[0]); await c.put(adresse(f[0]), new Response(b, { headers: { 'Content-Type': f[0].endsWith('.json') ? 'application/json' : f[0].endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream' } })); } enCours.fait += f[1]; if (Date.now() - vu > 700) { vu = Date.now(); listeRegions(); } } };
     await Promise.all([un(), un(), un(), un()]); const v = JSON.parse(localStorage.getItem('regions') || '{}'); v[m] = INV[m].v; localStorage.setItem('regions', JSON.stringify(v));
   } catch (e) { enCours.stop.abort(); if (e.name !== 'AbortError') { console.warn(e); $('re').textContent = e.name === 'QuotaExceededError' ? 'Plus assez de place dans le téléphone.' : 'Téléchargement interrompu. Touchez « Compléter » pour reprendre.'; } }
-  enCours = null; await resumer(); listeRegions();
+  enCours = null; await resumer(); listeRegions(); if ((await etatRegion(m)).complet) filePrev = filePrev.then(() => enregistrerPrev(m));
 }
 (async () => {
   [CENTRES, DECOS] = await Promise.all([lireJson('data/zones.json'), lireJson('data/decos.json')]); for (const m in MASSIFS) { const b = document.createElement('button'); b.value = m; b.textContent = MASSIFS[m].nom; b.onclick = () => ouvrirMassif(m).then(() => carteChaine(true)).catch(echec); $('cm').append(b); }
   let lieu = null; try { lieu = JSON.parse(localStorage.getItem('lieu')); } catch { } if (!Array.isArray(lieu) || !Object.keys(MASSIFS).some(m => dansMassif(m, lieu[0], lieu[1]))) lieu = null;
   // Sans réseau, on ouvre la dernière région vue ou, à défaut, la première enregistrée
   let ouvert = false; for (const m of new Set([lieu ? massifPour('', lieu[0], lieu[1]) : 'pyrenees', ...Object.keys(MASSIFS)])) { try { await ouvrirMassif(m); ouvert = true; if (lieu ? !dansMassif(m, lieu[0], lieu[1]) : m !== 'pyrenees') { const d = DECOS.find(d => dansMassif(m, d[0], d[1]) && auBord(m, d[0], d[1]) > 13); lieu = [d[0], d[1], d[2]]; } break; } catch (e) { console.warn(e); } } if (!ouvert) throw new Error('aucune région');
-  METEO = { louron: { run: GRILLE.run, heures: GRILLE.grille[grilleProche(...(lieu || CENTRES.louron))] } };
+  METEO = { louron: meteoDe(...(lieu || CENTRES.louron)) };
   const j = joursDispo(), now = new Date(), auj = fmtC.format(now), f = j.filter(x => x > auj || (x === auj && heureLoc(now) < 17)); S.jour = f[0] || null; $('mois').value = now.getMonth();
   taille(); if (lieu) await charger(`p${(+lieu[0]).toFixed(3)},${(+lieu[1]).toFixed(3)}`, +lieu[0], +lieu[1], null, String(lieu[2])); else await charger('louron'); taille(); requestAnimationFrame(image);
   if (web) preparerWeb().catch(console.warn);
