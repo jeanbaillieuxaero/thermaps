@@ -282,7 +282,7 @@ async function fenetre(id, nom, la, lo) {
 }
 // La carte suit le pilote : nouvelle fenêtre centrée sur lui, sans interrompre le vol
 async function recentrer(la, lo) { if (chargement) return; const V = T; chargement = true; try { await charger(`p${la.toFixed(2)},${lo.toFixed(2)}`, la, lo, () => { const dx = (T.lon - V.lon) * T.mx, dz = -(T.lat - V.lat) * T.mz; for (const o of [P, P?.cible, dernier]) if (o) { o.x -= dx; o.z -= dz; } }); } finally { chargement = false; } }
-const joursDispo = () => { const c = {}; for (const h of METEO[S.zone].heures) { const j = fmtC.format(new Date(h.t)); c[j] = (c[j] || 0) + 1; } return Object.keys(c); };
+const joursDispo = () => { const c = {}; for (const h of METEO[S.zone].heures) { const j = fmtC.format(new Date(h.t)); c[j] = (c[j] || 0) + 1; } return Object.keys(c).filter(j => c[j] > 5); }; // un jour prévu sur quelques heures seulement n'est pas proposé
 const dateCourante = () => { const h = +$('heure').value; if (S.jour) return local(S.jour, h); const m = +$('mois').value, a = Math.floor(m), j = 15 + Math.round((m - a) * 30.4), y = new Date().getFullYear(); return local(new Date(Date.UTC(y, a, j)).toISOString().slice(0, 10), h); };
 function chips() {
   $('jours').replaceChildren(...[...joursDispo(), null].map(j => { const b = document.createElement('button'); b.textContent = j ? 'Prévision ' + fmtJ.format(local(j, 12)) : 'Saison type'; b.setAttribute('aria-pressed', S.jour === j); b.onclick = () => { S.jour = j; S.choisi = true; chips(); recalc(); }; return b; })); $('lMois').hidden = !!S.jour;
