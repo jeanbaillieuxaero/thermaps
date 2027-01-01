@@ -30,13 +30,6 @@ const Vol = (() => {
   }
   // Point du sol d'où part un thermique rencontré : on redescend sa dérive depuis le bas de la montée
   function source(m, sol) { let la = m.la, lo = m.lo; const kx = M * Math.cos(la * R); for (let i = 0; i < 4; i++) { const t = Math.max(0, m.alt - sol(la, lo)) / (Math.max(.3, m.vario) + 1.1); la = m.la - m.vent[1] * t / M; lo = m.lo - m.vent[0] * t / kx; } return [la, lo]; }
-  // Correction des prévisions : force (moyenne prudente, une seule mesure compte pour moitié) et vent, à l'altitude mesurée
-  function corriger(wx, L) {
-    if (!L.length) return wx; const r = L.filter(m => m.prevu > 0), force = r.length ? Math.min(1.7, Math.max(.5, Math.exp(r.reduce((s, m) => s + Math.log(Math.min(3, Math.max(.33, m.vario / m.prevu))), 0) / (r.length + 1)))) : 1;
-    const lire = (z, c) => { const P = wx.prof; if (z <= P[0][0]) return P[0][c]; for (let i = 1; i < P.length; i++) if (z <= P[i][0]) return P[i - 1][c] + (P[i][c] - P[i - 1][c]) * (z - P[i - 1][0]) / (P[i][0] - P[i - 1][0]); return P[P.length - 1][c]; };
-    const E = L.map(m => [m.altVent, m.vent[0] - lire(m.altVent, 3), m.vent[1] - lire(m.altVent, 4)]), prof = wx.prof.map(l => { let s = .4, a = 0, b = 0; for (const [z, u, v] of E) { const w = Math.exp(-(((l[0] - z) / 900) ** 2)); s += w; a += u * w; b += v * w; } const o = l.slice(); o[3] += a / s; o[4] += b / s; return o; });
-    return { ...wx, prof, force };
-  }
   // Une montée interrompue moins de 45 s reste le même thermique
   function regrouper(L) { const O = []; for (const q of L.slice().sort((a, b) => a.t - b.t)) { const p = O[O.length - 1]; if (p && q.t - p.t - p.duree < 45) { const d = q.t + q.duree - p.t; Object.assign(p, { gain: p.gain + q.gain, duree: d, vario: (p.gain + q.gain) / d, prevu: p.prevu || q.prevu, annonce: p.annonce || q.annonce }); } else O.push({ ...q }); } return O; }
   const dist = (a, b) => Math.hypot((a[1] - b[1]) * M, (a[2] - b[2]) * M * Math.cos(a[1] * R));
@@ -74,6 +67,6 @@ const Vol = (() => {
     const j = jour(P[0][0]), L = ['AXXXTHE', `HFDTEDATE:${j.slice(8, 10)}${j.slice(5, 7)}${j.slice(2, 4)},01`, 'HFPLTPILOTINCHARGE:', 'HFGTYGLIDERTYPE:', 'HFDTMGPSDATUM:WGS84', 'HFALGALTGPS:' + (mer ? 'GEO' : 'ELL'), 'HFRFWFIRMWAREVERSION:1', 'HFFTYFRTYPE:Thermaps']; let s = -1;
     for (const p of P) { const t = Math.floor(p[0] / 1000); if (t <= s) continue; s = t; L.push(`B${jour(p[0]).slice(11, 19).replace(/:/g, '')}${degre(p[1], 2, 'NS')}${degre(p[2], 3, 'EW')}A${alt(p[4])}${alt(p[3])}`); } return L.join('\r\n') + '\r\n';
   }
-  return { analyseur, spirale, source, corriger, envol, bilan, igc, lire, densifier, dist, regrouper };
+  return { analyseur, spirale, source, envol, bilan, igc, lire, densifier, dist, regrouper };
 })();
 if (typeof module !== 'undefined') module.exports = Vol;

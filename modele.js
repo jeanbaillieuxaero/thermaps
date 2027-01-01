@@ -131,7 +131,7 @@ const Modele = (() => {
     const ws = Math.pow(9.81 / 285 * H / 1150 * prof, 1 / 3), zm = z0 + prof / 2;
     const vent = Math.hypot(lire(wx.prof, zm, 3), lire(wx.prof, zm, 4)), casse = vent > 6 ? Math.exp(-(vent - 6) / 8) : 1;
     const brut0 = ws * (.9 + .6 * indice) * casse * (wx.pluie > .3 ? .3 : 1), modele = brut0 - TAUX_CHUTE; if (modele < .1) return null;
-    const vario = modele * (wx.force || 1); return { sec, base, plafond, prof, vent, brut: vario + TAUX_CHUTE, modele, vario }; // force : correction apprise en vol
+    const vario = modele; return { sec, base, plafond, prof, vent, brut: vario + TAUX_CHUTE, modele, vario };
   }
   // Force de chaque thermique un peu plus tard (soleil, ombres et air de ce moment-là)
   function apres(T, res, wx, d) { const { fm } = chaleur(T, wx, d); for (const t of res.th) { const f = fm[t.p] >= 8 ? force(wx, t.sol, fm[t.p], t.indice) : null; t.apres = f ? f.vario : 0; } }
